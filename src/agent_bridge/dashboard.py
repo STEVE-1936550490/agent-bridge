@@ -93,6 +93,19 @@ DASHBOARD_HTML = """<!doctype html>
     .ok { color: var(--ok); font-weight: 650; }
     .warn { color: var(--warn); font-weight: 650; }
     .bad { color: var(--bad); font-weight: 650; }
+    .badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.6;
+      text-transform: uppercase;
+    }
+    .badge-ok { background: #e6f4ea; color: var(--ok); }
+    .badge-warn { background: #fef7e0; color: var(--warn); }
+    .badge-bad { background: #fce8e6; color: var(--bad); }
+    .badge-muted { background: #f1f3f4; color: var(--muted); }
     .empty {
       padding: 28px;
       text-align: center;
@@ -135,11 +148,24 @@ DASHBOARD_HTML = """<!doctype html>
       if (status >= 400) return "warn";
       return "ok";
     }
-    function tokenText(usage) {
-      if (!usage) return "unavailable";
-      const source = usage.source || "unavailable";
-      if (source === "unavailable") return "unavailable";
-      return `${source}: ${usage.input_tokens ?? "-"} / ${usage.output_tokens ?? "-"} / ${usage.total_tokens ?? "-"}`;
+    function tokenCells(usage) {
+      if (!usage || usage.source === "unavailable") {
+        return { text: "unavailable", cls: "muted", title: "" };
+      }
+      const inp = usage.input_tokens ?? "-";
+      const out = usage.output_tokens ?? "-";
+      const tot = usage.total_tokens ?? "-";
+      return {
+        text: inp + " / " + out + " / " + tot,
+        cls: "",
+        title: "input / output / total",
+      };
+    }
+    function tokenWarningBadge(warning) {
+      if (!warning || warning === "disabled") return "";
+      if (warning === "exceeded") return '<span class="badge badge-bad" title="input tokens exceeded max">exceeded</span> ';
+      if (warning === "approaching") return '<span class="badge badge-warn" title="input tokens approaching max">approaching</span> ';
+      return "";
     }
     function matches(log) {
       const query = filterEl.value.toLowerCase().trim();
@@ -158,23 +184,26 @@ DASHBOARD_HTML = """<!doctype html>
       content.className = "";
       content.innerHTML = `<table>
         <thead><tr>
-          <th>Time</th><th>Status</th><th>Latency</th><th>Endpoint</th><th>Provider</th>
-          <th>Model</th><th>Protocols</th><th>Stream</th><th>Tokens</th><th>Request</th><th>Error</th>
+          <th>Time (UTC+8)</th><th>Status</th><th>Latency</th><th>Endpoint</th><th>Provider</th>
+          <th>Model</th><th>Protocols</th><th>Stream</th><th>Tokens (in/out/total)</th><th>Token Warning</th><th>Request</th><th>Error</th>
         </tr></thead>
-        <tbody>${rows.map(log => `
+        <tbody>${rows.map(log => {
+          const tc = tokenCells(log.token_usage);
+          return `
           <tr>
             <td>${log.timestamp_iso || ""}</td>
             <td class="${statusClass(log.status)}">${log.status}</td>
-            <td>${log.latency_ms} ms</td>
+            <td>${log.latency_s ?? (log.latency_ms / 1000).toFixed(2)} s</td>
             <td>${log.method} ${log.path}</td>
             <td>${log.provider || "-"}</td>
             <td>${log.model || "-"}</td>
             <td>${log.client_protocol || "-"} -> ${log.provider_protocol || "-"}</td>
             <td>${log.stream_state || "-"}</td>
-            <td>${tokenText(log.token_usage)}</td>
+            <td class="${tc.cls}" title="${tc.title}">${tc.text}</td>
+            <td>${tokenWarningBadge(log.token_warning)}${log.token_warning === "disabled" ? '<span class="badge badge-muted">off</span>' : log.token_warning === "ok" ? '<span class="badge badge-ok">ok</span>' : ""}</td>
             <td class="wrap">${log.request_id}</td>
             <td class="wrap">${log.error || ""}</td>
-          </tr>`).join("")}</tbody>
+          </tr>`}).join("")}</tbody>
       </table>`;
     }
     async function loadLogs() {

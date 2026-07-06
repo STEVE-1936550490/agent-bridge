@@ -16,9 +16,10 @@ from ..observability import (
     REQ_STREAM_STATE,
     REQ_TOKEN_USAGE,
     TokenUsage,
+    build_token_warning_text,
+    evaluate_token_warning,
 )
 from ..parsers.glm import ContentType, GLMParser
-from ..transformers.anthropic import AnthropicTransformer
 from ..transformers.codex import CodexResponseBuilder, CodexTransformer
 from ..transformers.responses import ResponsesTransformer
 
@@ -128,6 +129,19 @@ class OpenAIHandler:
                 }
             },
             status=status,
+        )
+
+    def _token_warning_text(self, usage: TokenUsage) -> str | None:
+        """Compute token warning text from usage, if any warning is needed."""
+        warning = evaluate_token_warning(
+            usage.input_tokens,
+            self.config.max_input_tokens,
+            self.config.token_warning_ratio,
+        )
+        return build_token_warning_text(
+            warning,
+            usage.input_tokens,
+            self.config.max_input_tokens,
         )
 
     async def _read_json_body(self, request: web.Request) -> dict | web.Response:
@@ -404,109 +418,6 @@ class OpenAIHandler:
 
         return converted_messages
 
-    def _anthropic_content_to_text(self, content) -> str:
-        """Extract text from Anthropic content blocks."""
-        if isinstance(content, str):
-            return content
-        if not isinstance(content, list):
-            return ""
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict):
-                if item.get("type") == "text" and isinstance(item.get("text"), str):
-                    parts.append(item["text"])
-                elif item.get("type") == "tool_result":
-                    parts.append(self._content_to_text(item.get("content")))
-        return " ".join(part for part in parts if part)
-
-    def _anthropic_messages_to_chat_messages(self, body: dict) -> list[dict]:
-        """Convert Anthropic Messages input to Chat Completions messages."""
-        messages: list[dict] = []
-        system = body.get("system")
-        if system:
-            messages.append({"role": "system", "content": self._anthropic_content_to_text(system)})
-
-        for message in body.get("messages") or []:
-            if not isinstance(message, dict):
-                continue
-            role = message.get("role", "user")
-            content = message.get("content")
-            if isinstance(content, list):
-                tool_results = [
-                    item
-                    for item in content
-                    if isinstance(item, dict) and item.get("type") == "tool_result"
-                ]
-                tool_uses = [
-                    item
-                    for item in content
-                    if isinstance(item, dict) and item.get("type") == "tool_use"
-                ]
-                for tool_result in tool_results:
-                    tool_use_id = tool_result.get("tool_use_id")
-                    if isinstance(tool_use_id, str):
-                        messages.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": tool_use_id,
-                                "content": self._anthropic_content_to_text(
-                                    tool_result.get("content")
-                                ),
-                            }
-                        )
-                if tool_uses and role == "assistant":
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": self._anthropic_content_to_text(content),
-                            "tool_calls": [
-                                {
-                                    "id": item.get("id"),
-                                    "type": "function",
-                                    "function": {
-                                        "name": item.get("name"),
-                                        "arguments": json.dumps(item.get("input") or {}),
-                                    },
-                                }
-                                for item in tool_uses
-                                if item.get("id") and item.get("name")
-                            ],
-                        }
-                    )
-                    continue
-
-            messages.append(
-                {
-                    "role": role if role in {"user", "assistant", "system"} else "user",
-                    "content": self._anthropic_content_to_text(content),
-                }
-            )
-        return messages
-
-    def _anthropic_tools_to_chat_tools(self, tools) -> list[dict] | None:
-        """Convert Anthropic tools to Chat Completions function tools."""
-        if not isinstance(tools, list):
-            return None
-        converted: list[dict] = []
-        for tool in tools:
-            if not isinstance(tool, dict):
-                continue
-            name = tool.get("name")
-            if not isinstance(name, str) or not name:
-                continue
-            converted.append(
-                {
-                    "type": "function",
-                    "function": {
-                        "name": name,
-                        "description": tool.get("description", ""),
-                        "parameters": tool.get("input_schema") or {},
-                    },
-                }
-            )
-        return converted or None
 
     async def handle_chat_completions(
         self, request: web.Request, session: "aiohttp.ClientSession | None"
@@ -558,6 +469,9 @@ class OpenAIHandler:
                 if not client_wants_stream:
                     content, _finish_reason, usage = await self._collect_chunks(parsed_chunks)
                     request[REQ_TOKEN_USAGE] = usage
+                    warning_text = self._token_warning_text(usage)
+                    if warning_text:
+                        content = content + warning_text
                     builder = CodexResponseBuilder(model=model)
                     return web.json_response(builder.build_response(content=content, usage=usage))
 
@@ -571,7 +485,11 @@ class OpenAIHandler:
                 )
                 await response.prepare(request)
 
-                transformer = CodexTransformer(model=model)
+                transformer = CodexTransformer(
+                    model=model,
+                    max_input_tokens=self.config.max_input_tokens,
+                    warning_ratio=self.config.token_warning_ratio,
+                )
                 async for sse_line in transformer.transform(parsed_chunks):
                     await response.write(sse_line.encode("utf-8"))
                 request[REQ_TOKEN_USAGE] = transformer.usage
@@ -646,6 +564,9 @@ class OpenAIHandler:
                 if not client_wants_stream:
                     content, finish_reason, usage = await self._collect_chunks(parsed_chunks)
                     request[REQ_TOKEN_USAGE] = usage
+                    warning_text = self._token_warning_text(usage)
+                    if warning_text:
+                        content = content + warning_text
                     return web.json_response(
                         self._build_completion_json(
                             model=model,
@@ -687,6 +608,15 @@ class OpenAIHandler:
                         )
                         await response.write(sse_line.encode("utf-8"))
                 request[REQ_TOKEN_USAGE] = usage
+                warning_text = self._token_warning_text(usage)
+                if warning_text:
+                    sse_line = self._format_completion_chunk(
+                        completion_id=completion_id,
+                        model=model,
+                        created=created,
+                        text=warning_text,
+                    )
+                    await response.write(sse_line.encode("utf-8"))
 
                 await response.write(b"data: [DONE]\n\n")
 
@@ -767,6 +697,9 @@ class OpenAIHandler:
                 if not client_wants_stream:
                     content, _finish_reason, usage = await self._collect_chunks(parsed_chunks)
                     request[REQ_TOKEN_USAGE] = usage
+                    warning_text = self._token_warning_text(usage)
+                    if warning_text:
+                        content = content + warning_text
                     return web.json_response(
                         self._build_responses_json(model=model, content=content, usage=usage)
                     )
@@ -781,7 +714,11 @@ class OpenAIHandler:
                 )
                 await response.prepare(request)
 
-                transformer = ResponsesTransformer(model=model)
+                transformer = ResponsesTransformer(
+                    model=model,
+                    max_input_tokens=self.config.max_input_tokens,
+                    warning_ratio=self.config.token_warning_ratio,
+                )
                 async for sse_event in transformer.transform(parsed_chunks):
                     await response.write(sse_event.encode("utf-8"))
                 request[REQ_TOKEN_USAGE] = transformer.usage
@@ -791,90 +728,4 @@ class OpenAIHandler:
 
         except Exception as e:
             logger.exception("Error handling responses request")
-            return self._error_response(f"Internal error: {str(e)}", 500)
-
-    async def handle_anthropic_messages(
-        self, request: web.Request, session: "aiohttp.ClientSession | None"
-    ) -> web.StreamResponse:
-        """Handle /v1/messages endpoint (Anthropic Messages API)."""
-        if session is None:
-            return self._error_response("Server not initialized", 500)
-
-        body = await self._read_json_body(request)
-        if isinstance(body, web.Response):
-            return body
-
-        messages = self._anthropic_messages_to_chat_messages(body)
-        if not messages:
-            return self._error_response("Empty messages", 400)
-
-        # Override the client model with the provider-configured model so that
-        # -p <platform> selections take effect regardless of the client profile.
-        chat_body = {
-            "model": self.config.default_model,
-            "messages": messages,
-            "max_tokens": body.get("max_tokens"),
-            "temperature": body.get("temperature"),
-            "stream": True,
-        }
-        tools = self._anthropic_tools_to_chat_tools(body.get("tools"))
-        if tools:
-            chat_body["tools"] = tools
-        self._apply_reasoning_to_chat_body(chat_body, self._extract_reasoning_effort(body))
-
-        url, headers, payload = self._prepare_upstream_request(request, chat_body)
-        model = chat_body.get("model", self.config.default_model)
-        request[REQ_MODEL] = model
-        request[REQ_CLIENT_PROTOCOL] = "anthropic"
-        request[REQ_PROVIDER_PROTOCOL] = "openai_chat"
-        request[REQ_STREAM_STATE] = "streaming" if body.get("stream", False) else "buffering"
-        client_wants_stream = bool(body.get("stream", False))
-
-        logger.info("Forwarding anthropic messages request to %s", url)
-
-        try:
-            async with session.post(url, json=payload, headers=headers) as upstream_resp:
-                if upstream_resp.status != 200:
-                    error_body = await upstream_resp.text()
-                    logger.error("Upstream error: %s - %s", upstream_resp.status, error_body)
-                    return self._error_response(
-                        f"Upstream error: {upstream_resp.status}: {error_body}",
-                        upstream_resp.status,
-                    )
-
-                parser = GLMParser()
-                parsed_chunks = parser.parse_stream(upstream_resp)
-                transformer = AnthropicTransformer(model=model)
-
-                if not client_wants_stream:
-                    content, finish_reason, usage = await self._collect_chunks(parsed_chunks)
-                    request[REQ_TOKEN_USAGE] = usage
-                    stop_reason = (
-                        "end_turn" if finish_reason == "stop" else finish_reason or "end_turn"
-                    )
-                    return web.json_response(
-                        transformer.build_message_json(
-                            content=content, stop_reason=stop_reason, usage=usage
-                        )
-                    )
-
-                response = web.StreamResponse(
-                    status=200,
-                    headers={
-                        "Content-Type": "text/event-stream",
-                        "Cache-Control": "no-cache",
-                        "Connection": "keep-alive",
-                    },
-                )
-                await response.prepare(request)
-
-                async for sse_event in transformer.transform_stream(parsed_chunks):
-                    await response.write(sse_event.encode("utf-8"))
-                request[REQ_TOKEN_USAGE] = transformer.usage
-
-                await response.write_eof()
-                return response
-
-        except Exception as e:
-            logger.exception("Error handling anthropic messages request")
             return self._error_response(f"Internal error: {str(e)}", 500)

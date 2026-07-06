@@ -1,6 +1,8 @@
 # AgentBridge
 
-AgentBridge 是本地 agent gateway，用一个 CLI 管理 Codex / Claude Code 到不同模型供应商的协议转换、启动和观测。
+AgentBridge 是本地 agent gateway，用一个 CLI 管理 Codex 到不同模型供应商的协议转换、启动和观测。
+
+> ⚠️ Claude Code 支持已移除。由于 Claude Code 存在用户信息泄露风险，AgentBridge 不再提供 Claude Code 客户端集成。仅保留 Codex 作为 agent 客户端。
 
 当前主稳定路径：
 
@@ -117,25 +119,19 @@ agent-bridge start
 指定 provider：
 
 ```bash
-agent-bridge run -p moma_glm51 --client codex
+agent-bridge run -p moma_glm51
 ```
 
 切换到其他 provider（model 会自动同步到 Codex profile）：
 
 ```bash
-agent-bridge run -p moma_glm52 --client codex
+agent-bridge run -p moma_glm52
 ```
 
 透传 Codex 参数：
 
 ```bash
-agent-bridge run -p moma_glm51 --client codex exec "只输出 OK"
-```
-
-启动 Claude Code：
-
-```bash
-agent-bridge run -p moma_glm51 --client claude
+agent-bridge run -p moma_glm51 exec "只输出 OK"
 ```
 
 只启动代理用于调试：
@@ -204,11 +200,8 @@ agent-bridge run -p moma_glm52
 | 客户端 | 上游 API 协议 | 状态 | 说明 |
 |--------|---------------|------|------|
 | Codex | OpenAI Chat Completions | 已实现，主稳定路径 | Codex 发 `/v1/responses`，AgentBridge 转为上游 `/v1/chat/completions`。 |
-| Claude Code | OpenAI Chat Completions | 基础实现，可测试 | Claude Code 发 Anthropic Messages，AgentBridge 转为上游 `/v1/chat/completions`；已覆盖基础 text、tool_use、tool_result。 |
 | Codex | OpenAI Responses | 默认兼容，未做代理转换 | 如果上游完整支持 OpenAI Responses，Codex 通常可直接连接；AgentBridge 暂未实现 `codex_responses -> openai_responses`。 |
-| Claude Code | Anthropic Messages | 默认兼容，未做代理转换 | 如果上游完整支持 Anthropic Messages，Claude Code 通常可直接连接；AgentBridge 暂未实现 `anthropic -> anthropic_messages`。 |
 | Codex | Anthropic Messages | 暂未实现 | 需要 `codex_responses -> anthropic_messages`。 |
-| Claude Code | OpenAI Responses | 暂未实现 | 需要 `anthropic -> openai_responses`。 |
 
 当前真正由 AgentBridge 实现的核心转换：
 
@@ -222,7 +215,7 @@ anthropic -> openai_chat
 | 端点 | 说明 |
 |------|------|
 | `/v1/responses` | Codex Responses 兼容入口 |
-| `/v1/messages` | Claude Code / Anthropic Messages 兼容入口 |
+
 | `/v1/chat/completions` | OpenAI Chat Completions 兼容入口 |
 | `/v1/completions` | Legacy completions，自动转换到 chat |
 | `/v1/models` | 当前默认模型 |
@@ -305,7 +298,9 @@ curl http://127.0.0.1:17681/logs?limit=20
 http://127.0.0.1:17681/dashboard
 ```
 
-日志字段包括 request id、provider、model、endpoint、latency、status、stream state、error、token usage 来源。
+日志字段包括 request id、provider、model、endpoint、latency（秒）、status、stream state、error、token usage 来源、token 警告状态。
+
+Dashboard 时间显示为 UTC+8（北京时间），latency 以秒为单位（保留两位小数），tokens 明确标注为输入 / 输出 / 总计。
 
 ### Token 用量观测
 
@@ -351,6 +346,48 @@ AgentBridge 会自动向所有 OpenAI Chat Completions 兼容的上游请求流�
 如果你接入的上游确实返回了 usage，但在 `/logs` 里仍显示 `unavailable`，说明该
 上游没有遵循 OpenAI 的 `include_usage` 约定。这不影响请求本身，只是 token 量
 无法观测。
+
+### Token 用量过大提醒
+
+AgentBridge 支持对输入 token 用量进行过大提醒，防止请求超出模型的上下文窗口限制。
+
+配置方式（`config.yaml`）：
+
+```yaml
+# 全局默认：输入 token 上限，0 = 不检查
+max_input_tokens: 130000
+# 达到上限的多少比例时发出"接近上限"警告（默认 0.85 = 85%）
+token_warning_ratio: 0.85
+```
+
+也可以在 provider 级别单独设置：
+
+```yaml
+providers:
+  moma_glm51:
+    # ...其他配置...
+    max_input_tokens: 130000
+```
+
+警告级别：
+
+| 级别 | 含义 | Dashboard 显示 | 注入 Codex 终端 |
+|------|------|---------------|---------------|
+| `ok` | 输入 token 未达到警告阈值 | 绿色 `ok` | 否 |
+| `approaching` | 输入 token 达到 `ratio × max` | 黄色 `approaching` | 是 |
+| `exceeded` | 输入 token 达到或超过 `max` | 红色 `exceeded` | 是 |
+| `disabled` | 未配置 `max_input_tokens` 或上游未返回 usage | 灰色 `off` | 否 |
+
+当警告级别为 `approaching` 或 `exceeded` 时，AgentBridge 会自动在 Codex 终端的响应内容末尾注入一段警告文本，用户无需打开 dashboard 即可看到：
+
+```text
+你的正常回复内容...
+
+---
+⚠️ AgentBridge 提醒：输入 token 已达 110500（上限 130000 的 85%），接近模型输入限制，请注意控制上下文长度。
+```
+
+> **关于 1024k token：** `1024k` = 1,024,000 tokens（约 1M），按英文 ~4 字符/token 约等于 400 万字符，中文约 50-100 万中文字符。
 
 ## 常见问题
 

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "agent-bridge"
 version = "0.1.0"
-description = "AgentBridge gateway for Codex/Claude Code compatible model providers"
+description = "AgentBridge gateway for Codex model providers"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

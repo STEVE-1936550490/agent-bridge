@@ -8,14 +8,13 @@ from typing import Literal
 import yaml
 
 ProviderApi = Literal["openai_chat", "openai_responses", "anthropic_messages"]
-ClientProtocol = Literal["codex_responses", "anthropic"]
-Mode = Literal["codex", "anthropic"]
+ClientProtocol = Literal["codex_responses"]
+Mode = Literal["codex"]
 ReasoningMode = Literal["passthrough", "thinking", "none"]
 
 DEFAULT_MODEL = "ZHIPU/GLM-5.1"
 DEFAULT_PORT = 17681
 SUPPORTED_PROTOCOL_PAIRS: set[tuple[ClientProtocol, ProviderApi]] = {
-    ("anthropic", "openai_chat"),
     ("codex_responses", "openai_chat"),
 }
 
@@ -117,6 +116,7 @@ class ProviderConfig:
     provider_api: ProviderApi = "openai_chat"
     client_protocol: ClientProtocol = "codex_responses"
     reasoning_mode: ReasoningMode = "passthrough"
+    max_input_tokens: int = 0
 
     def __post_init__(self) -> None:
         if self.api_key_env and not self.api_key:
@@ -157,6 +157,8 @@ class Config:
     providers: dict[str, ProviderConfig] = field(default_factory=dict)
     active_provider: str | None = None
     default_model: str = DEFAULT_MODEL
+    token_warning_ratio: float = 0.85
+    max_input_tokens: int = 0
 
     def __post_init__(self) -> None:
         if self.upstream is None and self.providers:
@@ -189,6 +191,8 @@ class Config:
             providers=providers,
             active_provider=data.get("active_provider"),
             default_model=data.get("default_model", DEFAULT_MODEL),
+            token_warning_ratio=float(data.get("token_warning_ratio", 0.85)),
+            max_input_tokens=int(data.get("max_input_tokens", 0)),
         )
         if providers and data.get("active_provider"):
             config.apply_provider(data["active_provider"])
@@ -205,9 +209,7 @@ class Config:
                     base_url=self.upstream.base_url,
                     api_key=self.upstream.api_key,
                     model=self.default_model,
-                    client_protocol=(
-                        "anthropic" if self.mode == "anthropic" else "codex_responses"
-                    ),
+                    client_protocol="codex_responses",
                 )
             try:
                 return self.providers[provider_name]
@@ -221,7 +223,7 @@ class Config:
             base_url=self.upstream.base_url,
             api_key=self.upstream.api_key,
             model=self.default_model,
-            client_protocol="anthropic" if self.mode == "anthropic" else "codex_responses",
+            client_protocol="codex_responses",
         )
 
     def apply_provider(
@@ -256,12 +258,13 @@ class Config:
             provider_api=provider_api or provider.provider_api,
             client_protocol=client_protocol or provider.client_protocol,
             reasoning_mode=reasoning_mode or provider.reasoning_mode,
+            max_input_tokens=provider.max_input_tokens,
         )
         validate_protocol_pair(provider.client_protocol, provider.provider_api)
 
         self.upstream = provider.to_upstream()
         self.default_model = provider.model
-        self.mode = "anthropic" if provider.client_protocol == "anthropic" else "codex"
+        self.mode = "codex"
         if selected_name:
             self.active_provider = selected_name
         return provider

@@ -94,44 +94,7 @@ def test_run_local_install_can_install_codex_cli_with_npm(tmp_path: Path) -> Non
         check=False,
     )
 
-
-def test_run_local_install_can_install_claude_code_with_npm(tmp_path: Path) -> None:
-    template = tmp_path / "config.yaml.example"
-    config = tmp_path / "config.yaml"
-    codex_home = tmp_path / "codex"
-    template.write_text("upstream:\n  api_key: ${AGENT_BRIDGE_API_KEY}\n", encoding="utf-8")
-
-    def fake_which(command: str) -> str | None:
-        return "/usr/bin/npm" if command == "npm" else None
-
-    class Completed:
-        returncode = 0
-
-    with patch("agent_bridge.installer.shutil.which", fake_which):
-        with patch("agent_bridge.installer.subprocess.run", return_value=Completed()) as run:
-            summary = run_local_install(
-                config_path=config,
-                template_path=template,
-                codex_install_config=CodexInstallConfig(codex_home=codex_home),
-                install_claude_code=True,
-                npm_registry="https://registry.npmjs.org",
-            )
-
-    assert summary.claude_code_installed is True
-    run.assert_called_once_with(
-        [
-            "/usr/bin/npm",
-            "install",
-            "-g",
-            "@anthropic-ai/claude-code",
-            "--registry",
-            "https://registry.npmjs.org",
-        ],
-        check=False,
-    )
-
-
-def test_format_install_summary_reports_missing_codex_and_claude(tmp_path: Path) -> None:
+def test_format_install_summary_reports_missing_codex(tmp_path: Path) -> None:
     template = tmp_path / "config.yaml.example"
     config = tmp_path / "config.yaml"
     codex_home = tmp_path / "codex"
@@ -142,7 +105,6 @@ def test_format_install_summary_reports_missing_codex_and_claude(tmp_path: Path)
             ToolStatus("Node.js", "node", "/usr/bin/node"),
             ToolStatus("npm", "npm", "/usr/bin/npm"),
             ToolStatus("Codex CLI", "codex", None),
-            ToolStatus("Claude Code", "claude", None),
         ]
         summary = run_local_install(
             config_path=config,
@@ -153,8 +115,4 @@ def test_format_install_summary_reports_missing_codex_and_claude(tmp_path: Path)
     text = format_install_summary(summary)
 
     assert "npm install -g @openai/codex --registry https://registry.npmmirror.com" in text
-    assert (
-        "npm install -g @anthropic-ai/claude-code --registry https://registry.npmmirror.com" in text
-    )
-    assert "supported `/v1/messages` compatibility path" in text
-    assert "planned for a later phase" not in text
+    assert "Codex CLI (codex): missing" in text

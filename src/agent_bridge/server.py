@@ -22,6 +22,7 @@ from .observability import (
     RequestLog,
     RequestLogStore,
     TokenUsage,
+    evaluate_token_warning,
     new_request_id,
 )
 
@@ -55,6 +56,13 @@ async def logging_middleware(request: web.Request, handler):
         response = await handler(request)
         elapsed = time.time() - start_time
         response.headers["X-Request-ID"] = request_id
+        token_usage = request.get(REQ_TOKEN_USAGE, TokenUsage())
+        config = request.app[APP_CONFIG]
+        warning = evaluate_token_warning(
+            token_usage.input_tokens,
+            config.max_input_tokens,
+            config.token_warning_ratio,
+        )
         log = RequestLog(
             request_id=request_id,
             timestamp=start_time,
@@ -62,13 +70,14 @@ async def logging_middleware(request: web.Request, handler):
             path=request.path,
             status=response.status,
             latency_ms=round(elapsed * 1000, 2),
-            provider=request.app[APP_CONFIG].active_provider,
-            model=request.get(REQ_MODEL, request.app[APP_CONFIG].default_model),
+            provider=config.active_provider,
+            model=request.get(REQ_MODEL, config.default_model),
             endpoint=request.path,
             client_protocol=request.get(REQ_CLIENT_PROTOCOL),
             provider_protocol=request.get(REQ_PROVIDER_PROTOCOL),
             stream_state=request.get(REQ_STREAM_STATE, "complete"),
-            token_usage=request.get(REQ_TOKEN_USAGE, TokenUsage()),
+            token_usage=token_usage,
+            token_warning=warning,
         )
         if store_log:
             request.app[APP_REQUEST_LOGS].append(log)
@@ -76,6 +85,13 @@ async def logging_middleware(request: web.Request, handler):
         return response
     except Exception as e:
         elapsed = time.time() - start_time
+        token_usage = request.get(REQ_TOKEN_USAGE, TokenUsage())
+        config = request.app[APP_CONFIG]
+        warning = evaluate_token_warning(
+            token_usage.input_tokens,
+            config.max_input_tokens,
+            config.token_warning_ratio,
+        )
         log = RequestLog(
             request_id=request_id,
             timestamp=start_time,
@@ -83,13 +99,15 @@ async def logging_middleware(request: web.Request, handler):
             path=request.path,
             status=500,
             latency_ms=round(elapsed * 1000, 2),
-            provider=request.app[APP_CONFIG].active_provider,
-            model=request.get(REQ_MODEL, request.app[APP_CONFIG].default_model),
+            provider=config.active_provider,
+            model=request.get(REQ_MODEL, config.default_model),
             endpoint=request.path,
             client_protocol=request.get(REQ_CLIENT_PROTOCOL),
             provider_protocol=request.get(REQ_PROVIDER_PROTOCOL),
             stream_state=request.get(REQ_STREAM_STATE, "error"),
             error=str(e),
+            token_usage=token_usage,
+            token_warning=warning,
         )
         if store_log:
             request.app[APP_REQUEST_LOGS].append(log)
@@ -112,7 +130,6 @@ class ProxyServer:
         self.app.router.add_route("POST", "/v1/chat/completions", self.handle_chat)
         self.app.router.add_route("POST", "/v1/completions", self.handle_completions)
         self.app.router.add_route("POST", "/v1/responses", self.handle_responses)
-        self.app.router.add_route("POST", "/v1/messages", self.handle_anthropic_messages)
         self.app.router.add_route("GET", "/v1/models", self.handle_models)
         self.app.router.add_route("GET", "/health", self.handle_health)
         self.app.router.add_route("GET", "/logs", self.handle_logs)
@@ -130,9 +147,6 @@ class ProxyServer:
         """Handle /v1/responses endpoint."""
         return await self.openai_handler.handle_responses(request, self.session)
 
-    async def handle_anthropic_messages(self, request: web.Request) -> web.StreamResponse:
-        """Handle /v1/messages endpoint."""
-        return await self.openai_handler.handle_anthropic_messages(request, self.session)
 
     async def handle_models(self, request: web.Request) -> web.Response:
         """Handle /v1/models endpoint - return model metadata."""

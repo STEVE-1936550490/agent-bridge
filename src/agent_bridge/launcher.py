@@ -1,4 +1,4 @@
-"""Process launcher for running the proxy and agent clients together."""
+"""Process launcher for running the proxy and Codex together."""
 
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ class RunConfig:
     config_path: Path
     host: str
     port: int
-    client: str = "codex"
     platform: str | None = None
     base_url: str | None = None
     api_key: str | None = None
@@ -43,7 +42,6 @@ class RunConfig:
     codex_profile: str = DEFAULT_PROFILE
     codex_env_key: str = DEFAULT_ENV_KEY
     codex_api_key: str = "dummy"
-    claude_api_key: str = "dummy"
     client_args: list[str] | None = None
     startup_timeout: float = 15.0
     poll_interval: float = 0.2
@@ -62,10 +60,6 @@ def _append_optional_arg(command: list[str], flag: str, value: object | None) ->
 
 def build_proxy_command(config: RunConfig) -> list[str]:
     """Build the proxy subprocess command."""
-    client_protocol = config.client_protocol
-    if client_protocol is None and config.client == "claude":
-        client_protocol = "anthropic"
-
     command = [
         sys.executable,
         "-m",
@@ -84,39 +78,24 @@ def build_proxy_command(config: RunConfig) -> list[str]:
     _append_optional_arg(command, "--api-key-env", config.api_key_env)
     _append_optional_arg(command, "--model", config.model)
     _append_optional_arg(command, "--provider-api", config.provider_api)
-    _append_optional_arg(command, "--client-protocol", client_protocol)
+    _append_optional_arg(command, "--client-protocol", config.client_protocol)
     _append_optional_arg(command, "--reasoning-mode", config.reasoning_mode)
     return command
 
 
 def build_client_command(config: RunConfig) -> list[str]:
-    """Build the selected client command."""
-    if config.client == "codex":
-        executable = shutil.which("codex") or "codex"
-        command = [executable, "-p", config.codex_profile]
-        if config.client_args:
-            command.extend(config.client_args)
-        return command
-    if config.client == "claude":
-        executable = shutil.which("claude") or "claude"
-        command = [executable]
-        if config.client_args:
-            command.extend(config.client_args)
-        return command
-    raise RuntimeError(f"Unsupported client: {config.client}")
+    """Build the Codex client command."""
+    executable = shutil.which("codex") or "codex"
+    command = [executable, "-p", config.codex_profile]
+    if config.client_args:
+        command.extend(config.client_args)
+    return command
 
 
 def build_client_env(config: RunConfig) -> dict[str, str]:
-    """Build environment variables for the selected client."""
+    """Build environment variables for the Codex client."""
     env = os.environ.copy()
-    if config.client == "codex":
-        env.setdefault(config.codex_env_key, config.codex_api_key)
-    elif config.client == "claude":
-        env["ANTHROPIC_BASE_URL"] = f"{health_url(config.host, config.port)[:-7]}/v1"
-        if not env.get("ANTHROPIC_API_KEY"):
-            env["ANTHROPIC_API_KEY"] = config.claude_api_key
-        if not env.get("ANTHROPIC_AUTH_TOKEN"):
-            env["ANTHROPIC_AUTH_TOKEN"] = config.claude_api_key
+    env.setdefault(config.codex_env_key, config.codex_api_key)
     return env
 
 
@@ -164,9 +143,6 @@ def _sync_codex_profile_model(config: RunConfig) -> None:
     old model. This function rewrites the profile so the client sends the
     correct model in its requests.
     """
-    if config.client != "codex":
-        return
-
     # Load provider config to determine the correct model
     try:
         bridge_config = Config.from_file(config.config_path)
@@ -202,7 +178,7 @@ def _sync_codex_profile_model(config: RunConfig) -> None:
 
 
 def run_managed_client(config: RunConfig) -> int:
-    """Start proxy, wait for health, run client, then clean up proxy."""
+    """Start proxy, wait for health, run Codex, then clean up proxy."""
     proxy_command = build_proxy_command(config)
     print(f"Starting AgentBridge proxy: {' '.join(proxy_command)}", file=sys.stderr)
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as proxy_log:
@@ -230,11 +206,11 @@ def run_managed_client(config: RunConfig) -> int:
             _sync_codex_profile_model(config)
 
             client_command = build_client_command(config)
-            print(f"Starting {config.client}: {' '.join(client_command)}", file=sys.stderr)
+            print(f"Starting codex: {' '.join(client_command)}", file=sys.stderr)
             try:
                 client = subprocess.Popen(client_command, env=build_client_env(config))
             except FileNotFoundError:
-                print(f"Error: {config.client} command not found in PATH", file=sys.stderr)
+                print("Error: codex command not found in PATH", file=sys.stderr)
                 return 127
             return client.wait()
         finally:

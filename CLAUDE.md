@@ -1,11 +1,14 @@
 # CLAUDE.md
 
-This file gives Claude Code repository-specific guidance.
+This file gives repository-specific guidance.
 
 ## Project
 
-AgentBridge is a local agent gateway for Codex and Claude Code. The public CLI is
+AgentBridge is a local agent gateway for Codex. The public CLI is
 `agent-bridge`; the Python package is `agent_bridge`.
+
+> Claude Code client support has been **removed** due to user-data-leak
+> concerns. Only Codex is supported as an agent client.
 
 Legacy compatibility remains for migration only:
 
@@ -17,8 +20,8 @@ Prefer new names in all new code, tests, and docs.
 
 ## Current Stable Paths
 
-- Codex client protocol -> OpenAI Chat Completions provider protocol
-- Claude Code Anthropic Messages client protocol -> OpenAI Chat Completions provider protocol
+- Codex client protocol (Responses stream) -> OpenAI Chat Completions provider
+  protocol
 
 GLM-5.x is one OpenAI Chat Completions-compatible provider profile.
 
@@ -29,6 +32,20 @@ client-sent model with the provider's configured model. This ensures that
 switching providers takes effect regardless of what model the client profile
 hardcodes. The `run` command also syncs the provider's model to the Codex
 profile before launching the client.
+
+## Token Usage Warning
+
+Config supports `max_input_tokens` (provider-level or global) and
+`token_warning_ratio` (default 0.8). When the upstream reports input tokens,
+the proxy evaluates whether they approach or exceed the limit and sets a
+`token_warning` field (`ok`, `approaching`, `exceeded`, `disabled`) on the
+request log and dashboard.
+
+## Dashboard
+
+- Time is displayed in UTC+8 (Asia/Shanghai): `2026-07-06 15:00:23`
+- Latency is shown in seconds with 2 decimal places
+- Tokens column shows input / output / total
 
 ## Development Commands
 
@@ -64,4 +81,4 @@ tests/
 
 - Keep protocol transforms isolated and testable.
 - Do not commit `config.yaml`, `config_old.yaml`, local Codex settings, or API keys.
-- Preserve Codex behavior when changing Claude Code or provider support.
+- Preserve Codex behavior when changing provider support.

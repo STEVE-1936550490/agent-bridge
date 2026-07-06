@@ -20,8 +20,7 @@ on Windows and Linux.
 
 2. Provide one-command installation.
    - Install this proxy package.
-   - Detect and install or guide installation of Codex CLI and Claude Code when
-     supported.
+   - Detect and install or guide installation of Codex CLI when supported.
    - Install/register local launcher scripts.
    - Create or update default config files without overwriting user secrets.
 
@@ -29,8 +28,9 @@ on Windows and Linux.
    - Support `-p <platform>` to choose a provider at launch time.
    - Allow custom providers from the command line.
    - Track provider API protocol separately from client wire protocol.
-   - Client protocols to support: Codex Responses stream first, Claude Code
-     Anthropic stream later.
+   - Client protocols to support: Codex Responses stream.
+     (Claude Code / Anthropic client protocol removed due to user-data-leak
+     concerns; Codex is the sole supported agent client.)
    - Provider protocols to support: OpenAI Chat Completions, Anthropic Messages,
      and OpenAI Responses.
 
@@ -84,5 +84,5 @@ python -m agent_bridge --config config.yaml
 - Codex via OpenAI-compatible Responses API is the current primary target.
 - MOMA GLM streaming reasoning/content separation is already part of the core
   parser responsibility.
-- Anthropic/Claude Code has a basic Messages compatibility path and should not
-  regress Codex.
+- Claude Code / Anthropic Messages client support has been removed due to
+  user-data-leak concerns. Only Codex is supported as an agent client.

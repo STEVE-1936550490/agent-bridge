@@ -11,6 +11,7 @@ from typing import Any, Literal
 from aiohttp import web
 
 TokenUsageSource = Literal["upstream", "estimated", "unavailable"]
+TokenWarningLevel = Literal["ok", "approaching", "exceeded", "disabled"]
 
 
 def _aiohttp_key(
@@ -33,6 +34,65 @@ REQ_PROVIDER_PROTOCOL = _aiohttp_key("RequestKey", "provider_protocol", str)
 REQ_REQUEST_ID = _aiohttp_key("RequestKey", "request_id", str)
 REQ_STREAM_STATE = _aiohttp_key("RequestKey", "stream_state", str)
 REQ_TOKEN_USAGE = _aiohttp_key("RequestKey", "token_usage", object)
+
+
+def format_timestamp_cst(ts: float) -> str:
+    """Format a unix timestamp as UTC+8 time: ``2026-07-06 15:00:23``."""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts + 8 * 3600))
+
+
+def evaluate_token_warning(
+    input_tokens: int | None,
+    max_input_tokens: int,
+    warning_ratio: float,
+) -> TokenWarningLevel:
+    """Return a token-usage warning level for the given input tokens.
+
+    - ``disabled``: max_input_tokens not configured (0).
+    - ``exceeded``: input_tokens >= max_input_tokens.
+    - ``approaching``: input_tokens >= warning_ratio * max_input_tokens.
+    - ``ok``: otherwise.
+    """
+    if max_input_tokens <= 0:
+        return "disabled"
+    if input_tokens is None:
+        return "disabled"
+    if input_tokens >= max_input_tokens:
+        return "exceeded"
+    if input_tokens >= warning_ratio * max_input_tokens:
+        return "approaching"
+    return "ok"
+
+
+def build_token_warning_text(
+    warning: TokenWarningLevel,
+    input_tokens: int | None,
+    max_input_tokens: int,
+) -> str | None:
+    """Build a human-readable warning string to inject into the response.
+
+    Returns ``None`` when no warning is needed (``ok`` or ``disabled``).
+    The returned text is meant to be appended to the response content so
+    the Codex terminal displays it inline.
+    """
+    if warning in {"ok", "disabled"}:
+        return None
+    shown = input_tokens if input_tokens is not None else "?"
+    if warning == "exceeded":
+        return (
+            "\n\n---\n"
+            "⚠️ AgentBridge 提醒：输入 token 已达 "
+            f"{shown}（上限 {max_input_tokens}），已超出模型输入限制，"
+            "请清理对话历史或缩短上下文。"
+        )
+    # approaching
+    pct = round(input_tokens / max_input_tokens * 100) if input_tokens else 0
+    return (
+        "\n\n---\n"
+        "⚠️ AgentBridge 提醒：输入 token 已达 "
+        f"{shown}（上限 {max_input_tokens} 的 {pct}%），接近模型输入限制，"
+        "请注意控制上下文长度。"
+    )
 
 
 @dataclass(frozen=True)
@@ -109,13 +169,14 @@ class RequestLog:
     stream_state: str
     error: str | None = None
     token_usage: TokenUsage = field(default_factory=TokenUsage)
+    token_warning: TokenWarningLevel = "disabled"
 
     def to_dict(self) -> dict:
         data = asdict(self)
-        data["timestamp_iso"] = time.strftime(
-            "%Y-%m-%dT%H:%M:%SZ",
-            time.gmtime(self.timestamp),
-        )
+        # UTC+8 (Asia/Shanghai) formatted timestamp: 2026-07-06 15:00:23
+        data["timestamp_iso"] = format_timestamp_cst(self.timestamp)
+        # Human-readable latency in seconds with 2 decimal places
+        data["latency_s"] = round(self.latency_ms / 1000.0, 2)
         return data
 
 

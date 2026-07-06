@@ -345,3 +345,43 @@ def test_resolve_config_path_with_relative_nonexistent_returns_cwd() -> None:
     # Should return CWD-based path
     assert result == Path.cwd() / "no_such_file_abc.yaml"
     assert not result.exists()
+
+
+def test_config_supports_token_warning_settings(tmp_path) -> None:
+    """Config should load token_warning_ratio and max_input_tokens from file."""
+    from agent_bridge.config import Config
+
+    config_data = {
+        "upstream": {"base_url": "http://example.com", "api_key": "k"},
+        "token_warning_ratio": 0.9,
+        "max_input_tokens": 200000,
+    }
+    config_path = tmp_path / "config.yaml"
+    import yaml
+
+    config_path.write_text(yaml.safe_dump(config_data))
+
+    config = Config.from_file(config_path)
+    assert config.token_warning_ratio == 0.9
+    assert config.max_input_tokens == 200000
+
+
+def test_provider_config_supports_max_input_tokens() -> None:
+    """ProviderConfig should accept max_input_tokens."""
+    from agent_bridge.config import ProviderConfig
+
+    provider = ProviderConfig(
+        base_url="http://example.com",
+        api_key="k",
+        max_input_tokens=128000,
+    )
+    assert provider.max_input_tokens == 128000
+
+
+def test_config_defaults_token_warning() -> None:
+    """Config defaults: token_warning_ratio=0.85, max_input_tokens=0."""
+    from agent_bridge.config import Config, UpstreamConfig
+
+    config = Config(upstream=UpstreamConfig(base_url="http://example.com", api_key="k"))
+    assert config.token_warning_ratio == 0.85
+    assert config.max_input_tokens == 0

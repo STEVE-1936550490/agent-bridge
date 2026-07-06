@@ -75,7 +75,7 @@ def _add_provider_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--client-protocol",
-        choices=["codex_responses", "anthropic"],
+        choices=["codex_responses"],
         help="Client wire protocol",
     )
     parser.add_argument(
@@ -171,8 +171,7 @@ def _install_from_args(args: argparse.Namespace) -> int:
             template_path=resolve_config_path(args.template),
             codex_install_config=install_config,
             install_codex_cli=args.install_codex_cli,
-            install_claude_code=args.install_claude_code,
-            install_codex_profile_enabled=not args.skip_codex_profile,
+                        install_codex_profile_enabled=not args.skip_codex_profile,
             npm_registry=args.npm_registry,
         )
     except FileNotFoundError as exc:
@@ -202,7 +201,6 @@ def _run_from_args(args: argparse.Namespace) -> int:
         config_path=config_path,
         host=host,
         port=port,
-        client=args.client,
         platform=args.platform,
         base_url=args.base_url,
         api_key=args.api_key,
@@ -214,7 +212,6 @@ def _run_from_args(args: argparse.Namespace) -> int:
         codex_profile=args.codex_profile,
         codex_env_key=args.codex_env_key,
         codex_api_key=args.codex_api_key,
-        claude_api_key=args.claude_api_key,
         client_args=args.client_args,
         startup_timeout=args.startup_timeout,
     )
@@ -283,11 +280,9 @@ def _add_run_command(
     run_parser = subparsers.add_parser(name, help=help_text)
     _add_server_args(run_parser)
     _add_provider_args(run_parser)
-    run_parser.add_argument("--client", choices=["codex", "claude"], default="codex")
     run_parser.add_argument("--codex-profile", default=DEFAULT_PROFILE)
     run_parser.add_argument("--codex-env-key", default=DEFAULT_ENV_KEY)
     run_parser.add_argument("--codex-api-key", default="dummy")
-    run_parser.add_argument("--claude-api-key", default="dummy")
     run_parser.add_argument("--startup-timeout", type=float, default=15.0)
     run_parser.add_argument("client_args", nargs=argparse.REMAINDER)
     return run_parser
@@ -296,7 +291,7 @@ def _add_run_command(
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI parser."""
     parser = argparse.ArgumentParser(
-        description="AgentBridge - local gateway for Codex/Claude Code model providers"
+        description="AgentBridge - local gateway for Codex model providers"
     )
     subparsers = parser.add_subparsers(dest="command")
 
@@ -337,7 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     configure_parser.add_argument(
         "--client-protocol",
-        choices=["codex_responses", "anthropic"],
+        choices=["codex_responses"],
         default=None,
     )
     configure_parser.add_argument(
@@ -385,11 +380,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--install-codex-cli",
         action="store_true",
         help="Install Codex CLI with npm if codex is not found",
-    )
-    setup_parser.add_argument(
-        "--install-claude-code",
-        action="store_true",
-        help="Install Claude Code CLI with npm if claude is not found",
     )
     setup_parser.add_argument(
         "--npm-registry",
@@ -456,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         called_as == "agent-bridge" and argv and argv[0] in {"-h", "--help"}
     ):
         legacy_parser = argparse.ArgumentParser(
-            description="AgentBridge - local gateway for Codex/Claude Code model providers"
+            description="AgentBridge - local gateway for Codex model providers"
         )
         _add_server_args(legacy_parser)
         _add_provider_args(legacy_parser)

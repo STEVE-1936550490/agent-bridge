@@ -134,11 +134,7 @@ def configure_provider(
             options.provider_api or default_provider_api,
             input_func,
         )
-        default_client_protocol = _prompt(
-            "Client protocol",
-            options.client_protocol or default_client_protocol,
-            input_func,
-        )
+        default_client_protocol = "codex_responses"
         default_reasoning_mode = _prompt(
             "Reasoning mode (passthrough | thinking | none)",
             options.reasoning_mode or default_reasoning_mode,
@@ -190,7 +186,7 @@ def configure_provider(
     data["default_model"] = model
     data["providers"] = providers
     data["server"] = {"host": host, "port": port}
-    data["mode"] = "anthropic" if client_protocol == "anthropic" else "codex"
+    data["mode"] = "codex"
     data.setdefault(
         "logging",
         {
@@ -198,6 +194,9 @@ def configure_provider(
             "format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         },
     )
+
+    data.setdefault("token_warning_ratio", 0.85)
+    data.setdefault("max_input_tokens", 0)
 
     data["upstream"] = {
         "base_url": base_url,

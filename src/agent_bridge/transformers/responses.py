@@ -5,7 +5,11 @@ import time
 import uuid
 from typing import AsyncIterator
 
-from ..observability import TokenUsage
+from ..observability import (
+    TokenUsage,
+    build_token_warning_text,
+    evaluate_token_warning,
+)
 from ..parsers.glm import ContentType, GLMStreamChunk
 
 
@@ -19,9 +23,16 @@ class ResponsesTransformer:
     - response.completed: Response finished (NOT response.done)
     """
 
-    def __init__(self, model: str = "ZHIPU/GLM-5.1"):
+    def __init__(
+        self,
+        model: str = "ZHIPU/GLM-5.1",
+        max_input_tokens: int = 0,
+        warning_ratio: float = 0.85,
+    ):
         self.model = model
         self.response_id = f"resp_{uuid.uuid4().hex[:24]}"
+        self.max_input_tokens = max_input_tokens
+        self.warning_ratio = warning_ratio
         self.item_id = f"msg_{uuid.uuid4().hex[:24]}"
         self.created_at = int(time.time())
         self.sequence_number = 0
@@ -309,6 +320,22 @@ class ResponsesTransformer:
                 self.usage = TokenUsage.from_usage_dict(chunk.usage)
 
             if chunk.content_type == ContentType.DONE:
+                # Compute and inject token warning before finishing
+                warning = evaluate_token_warning(
+                    self.usage.input_tokens,
+                    self.max_input_tokens,
+                    self.warning_ratio,
+                )
+                warning_text = build_token_warning_text(
+                    warning,
+                    self.usage.input_tokens,
+                    self.max_input_tokens,
+                )
+                if warning_text:
+                    if not self.text_sent:
+                        yield self.format_output_item_added()
+                        yield self.format_content_part_added()
+                    yield self.format_output_text_delta(warning_text)
                 # Finish the response with response.completed
                 if self.text_sent:
                     yield self.format_output_text_done()

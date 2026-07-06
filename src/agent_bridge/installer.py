@@ -14,7 +14,6 @@ from .codex import CodexInstallConfig, install_codex_profile
 
 DEFAULT_NPM_REGISTRY = "https://registry.npmmirror.com"
 CODEX_CLI_PACKAGE = "@openai/codex"
-CLAUDE_CODE_PACKAGE = "@anthropic-ai/claude-code"
 
 
 @dataclass(frozen=True)
@@ -43,7 +42,6 @@ class InstallSummary:
     codex_config_path: Path | None
     codex_profile_path: Path | None
     codex_cli_installed: bool
-    claude_code_installed: bool
     npm_registry: str
     tools: list[ToolStatus]
 
@@ -65,7 +63,6 @@ def detect_tools() -> list[ToolStatus]:
         ToolStatus("Node.js", "node", shutil.which("node")),
         ToolStatus("npm", "npm", shutil.which("npm")),
         ToolStatus("Codex CLI", "codex", shutil.which("codex")),
-        ToolStatus("Claude Code", "claude", shutil.which("claude")),
     ]
 
 
@@ -101,7 +98,6 @@ def run_local_install(
     template_path: Path,
     codex_install_config: CodexInstallConfig,
     install_codex_cli: bool = False,
-    install_claude_code: bool = False,
     install_codex_profile_enabled: bool = True,
     npm_registry: str = DEFAULT_NPM_REGISTRY,
 ) -> InstallSummary:
@@ -109,7 +105,6 @@ def run_local_install(
     tools = detect_tools()
     npm = next((tool for tool in tools if tool.command == "npm"), None)
     codex = next((tool for tool in tools if tool.command == "codex"), None)
-    claude = next((tool for tool in tools if tool.command == "claude"), None)
 
     codex_cli_installed = False
     if install_codex_cli and codex is not None and not codex.available:
@@ -117,17 +112,6 @@ def run_local_install(
             raise RuntimeError("Cannot install Codex CLI because npm was not found in PATH")
         codex_cli_installed = install_npm_global_package(
             CODEX_CLI_PACKAGE,
-            npm_command=npm.path,
-            registry=npm_registry,
-        )
-        tools = detect_tools()
-
-    claude_code_installed = False
-    if install_claude_code and claude is not None and not claude.available:
-        if npm is None or not npm.available:
-            raise RuntimeError("Cannot install Claude Code because npm was not found in PATH")
-        claude_code_installed = install_npm_global_package(
-            CLAUDE_CODE_PACKAGE,
             npm_command=npm.path,
             registry=npm_registry,
         )
@@ -150,7 +134,6 @@ def run_local_install(
         codex_config_path=codex_config_path,
         codex_profile_path=codex_profile_path,
         codex_cli_installed=codex_cli_installed,
-        claude_code_installed=claude_code_installed,
         npm_registry=npm_registry,
         tools=tools,
     )
@@ -177,8 +160,6 @@ def format_install_summary(summary: InstallSummary) -> str:
 
     if summary.codex_cli_installed:
         lines.append("- Codex CLI: installed with npm")
-    if summary.claude_code_installed:
-        lines.append("- Claude Code: installed with npm")
 
     lines.append("- Tool detection:")
     for tool in summary.tools:
@@ -191,12 +172,6 @@ def format_install_summary(summary: InstallSummary) -> str:
             "- Next: install Codex CLI with "
             f"`npm install -g {CODEX_CLI_PACKAGE} --registry {summary.npm_registry}` "
             "or rerun with `--install-codex-cli`."
-        )
-    if "claude" in missing:
-        lines.append(
-            "- Next: install Claude Code CLI for the supported `/v1/messages` "
-            f"compatibility path with `npm install -g {CLAUDE_CODE_PACKAGE} "
-            f"--registry {summary.npm_registry}` or rerun with `--install-claude-code`."
         )
     lines.append(
         "- Default Codex remains unchanged; use `codex -p agent_bridge` "

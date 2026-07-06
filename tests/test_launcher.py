@@ -68,38 +68,6 @@ def test_build_client_command_resolves_windows_command_shim() -> None:
     assert command == [r"C:\npm\codex.cmd", "-p", "agent_bridge"]
 
 
-def test_build_client_command_and_env_for_claude() -> None:
-    config = RunConfig(
-        config_path=Path("config.yaml"),
-        host="0.0.0.0",
-        port=17681,
-        client="claude",
-        client_args=["--help"],
-    )
-
-    with patch("agent_bridge.launcher.shutil.which", return_value=None):
-        command = build_client_command(config)
-    env = build_client_env(config)
-
-    assert command == ["claude", "--help"]
-    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:17681/v1"
-    assert env["ANTHROPIC_API_KEY"] == "dummy"
-
-
-def test_build_proxy_command_defaults_claude_to_anthropic_protocol() -> None:
-    config = RunConfig(
-        config_path=Path("config.yaml"),
-        host="127.0.0.1",
-        port=17681,
-        client="claude",
-    )
-
-    command = build_proxy_command(config)
-
-    assert "--client-protocol" in command
-    assert "anthropic" in command
-
-
 def test_run_managed_client_starts_proxy_then_client_and_cleans_up(tmp_path: Path) -> None:
     events: list[str] = []
 
@@ -220,7 +188,6 @@ def test_main_start_uses_run_defaults(tmp_path: Path) -> None:
     assert captured[0].config_path == config_path
     assert captured[0].host == "127.0.0.1"
     assert captured[0].port == 19002
-    assert captured[0].client == "codex"
     assert captured[0].client_args == ["exec", "hello"]
 
 
@@ -251,7 +218,6 @@ def test_agent_bridge_options_without_subcommand_default_to_start(tmp_path: Path
 
     assert result == 0
     assert captured[0].config_path == config_path
-    assert captured[0].client == "codex"
 
 
 def test_sync_codex_profile_model_updates_profile_when_provider_changes(tmp_path: Path) -> None:
@@ -304,7 +270,6 @@ def test_sync_codex_profile_model_updates_profile_when_provider_changes(tmp_path
         config_path=config_path,
         host="127.0.0.1",
         port=17681,
-        client="codex",
         platform="moma_glm52",
         codex_profile="agent_bridge",
     )
@@ -367,7 +332,6 @@ def test_sync_codex_profile_model_skips_when_model_matches(tmp_path: Path) -> No
         config_path=config_path,
         host="127.0.0.1",
         port=17681,
-        client="codex",
         platform=None,  # Use default provider
         codex_profile="agent_bridge",
     )
@@ -384,39 +348,6 @@ def test_sync_codex_profile_model_skips_when_model_matches(tmp_path: Path) -> No
     # Profile should NOT have been rewritten (same mtime)
     mtime_after = install_config.profile_path.stat().st_mtime
     assert mtime_before == mtime_after
-
-
-def test_sync_codex_profile_model_skips_non_codex_client(tmp_path: Path) -> None:
-    """_sync_codex_profile_model does nothing for non-codex clients."""
-    from agent_bridge.launcher import _sync_codex_profile_model, RunConfig
-
-    config_data = {
-        "active_provider": "moma_glm51",
-        "providers": {
-            "moma_glm51": {
-                "base_url": "https://moma.example.com/v1",
-                "api_key": "test-key",
-                "model": "ZHIPU/GLM-5.1",
-                "provider_api": "openai_chat",
-                "client_protocol": "codex_responses",
-            },
-        },
-        "server": {"host": "127.0.0.1", "port": 17681},
-    }
-    config_path = tmp_path / "config.yaml"
-    config_path.write_text(yaml.safe_dump(config_data), encoding="utf-8")
-
-    # Claude client - should be a no-op
-    run_config = RunConfig(
-        config_path=config_path,
-        host="127.0.0.1",
-        port=17681,
-        client="claude",
-        platform="moma_glm51",
-    )
-
-    # Should not raise or write anything
-    _sync_codex_profile_model(run_config)
 
 
 def test_build_proxy_command_includes_reasoning_mode(tmp_path: Path) -> None:

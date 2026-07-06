@@ -23,7 +23,6 @@ _ALIASES = [
     "parsers.glm",
     "server",
     "transformers",
-    "transformers.anthropic",
     "transformers.codex",
     "transformers.responses",
 ]

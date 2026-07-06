@@ -6,7 +6,11 @@ import time
 import uuid
 from typing import AsyncIterator
 
-from ..observability import TokenUsage
+from ..observability import (
+    TokenUsage,
+    build_token_warning_text,
+    evaluate_token_warning,
+)
 from ..parsers.glm import ContentType, GLMStreamChunk
 
 logger = logging.getLogger(__name__)
@@ -22,12 +26,19 @@ class CodexTransformer:
            "index":0,"delta":{"content":"Hello"},"finish_reason":null}]}
     """
 
-    def __init__(self, model: str = "ZHIPU/GLM-5.1"):
+    def __init__(
+        self,
+        model: str = "ZHIPU/GLM-5.1",
+        max_input_tokens: int = 0,
+        warning_ratio: float = 0.85,
+    ):
         self.model = model
         self.completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         self.created = int(time.time())
         self.role_sent = False
         self.usage = TokenUsage()
+        self.max_input_tokens = max_input_tokens
+        self.warning_ratio = warning_ratio
 
     def format_role_chunk(self) -> str:
         """Format the initial assistant role chunk."""
@@ -98,6 +109,19 @@ class CodexTransformer:
                 self.usage = TokenUsage.from_usage_dict(chunk.usage)
 
             if chunk.content_type == ContentType.DONE:
+                # Compute and inject token warning before finishing
+                warning = evaluate_token_warning(
+                    self.usage.input_tokens,
+                    self.max_input_tokens,
+                    self.warning_ratio,
+                )
+                warning_text = build_token_warning_text(
+                    warning,
+                    self.usage.input_tokens,
+                    self.max_input_tokens,
+                )
+                if warning_text:
+                    yield self.format_chunk(warning_text)
                 # GLM's last content chunk already has finish_reason
                 # Just output [DONE] marker
                 yield self.format_done()

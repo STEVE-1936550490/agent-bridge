@@ -20,14 +20,21 @@ providers:
     api_key_env: "AGENT_BRIDGE_API_KEY"
     model: "ZHIPU/GLM-5.1"
     provider_api: "openai_chat"       # openai_chat | openai_responses | anthropic_messages
-    client_protocol: "codex_responses" # codex_responses | anthropic
+    client_protocol: "codex_responses"
     reasoning_mode: "thinking"        # passthrough | thinking | none (GLM 只支持开/关思考)
+    max_input_tokens: 130000           # 输入 token 上限
+
+# Token 用量提醒
+# token_warning_ratio: 输入 token 达到 max_input_tokens 的多少比例时发出"接近上限"警告（默认 0.85）
+# max_input_tokens:    全局默认输入 token 上限，0 = 不检查；provider 级 max_input_tokens 优先
+token_warning_ratio: 0.85
+max_input_tokens: 130000
 
 server:
   host: "0.0.0.0"
   port: 17681
 
-mode: "codex"  # legacy compatibility field: "codex" or "anthropic"
+mode: "codex"  # codex
 
 logging:
   level: "INFO"
