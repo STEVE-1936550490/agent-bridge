@@ -393,8 +393,6 @@ async def test_logs_only_include_api_requests() -> None:
         await upstream_runner.cleanup()
 
 
-
-
 async def _write_glm_stream_with_usage(response: web.StreamResponse) -> None:
     """Stream that includes a usage-only final chunk (OpenAI include_usage shape)."""
     chunks = [
@@ -704,3 +702,123 @@ async def test_no_reasoning_field_leaves_upstream_untouched() -> None:
     finally:
         await proxy_runner.cleanup()
         await upstream_runner.cleanup()
+
+
+def test_responses_input_preserves_multimodal_content() -> None:
+    """Image_url content must be preserved, not flattened to text."""
+    from agent_bridge.config import Config, ProviderConfig, UpstreamConfig
+    from agent_bridge.handlers.openai import OpenAIHandler
+
+    config = Config(
+        upstream=UpstreamConfig(base_url="http://test", api_key="k"),
+        providers={
+            "test": ProviderConfig(
+                base_url="http://test",
+                api_key="k",
+                model="test-model",
+                provider_api="openai_chat",
+                client_protocol="codex_responses",
+            )
+        },
+        active_provider="test",
+    )
+    handler = OpenAIHandler(config)
+
+    input_data = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "What color?"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
+            ],
+        }
+    ]
+    messages = handler._responses_input_to_messages(input_data)
+    assert len(messages) == 1
+    content = messages[0]["content"]
+    assert isinstance(content, list), "Content should be a list for multimodal input"
+    assert len(content) == 2
+    assert content[0]["type"] == "text"
+    assert content[1]["type"] == "image_url"
+    assert content[1]["image_url"]["url"] == "data:image/png;base64,abc"
+
+
+def test_responses_input_flattens_text_only_list() -> None:
+    """Text-only content lists should be flattened to a string for compatibility."""
+    from agent_bridge.config import Config, ProviderConfig, UpstreamConfig
+    from agent_bridge.handlers.openai import OpenAIHandler
+
+    config = Config(
+        upstream=UpstreamConfig(base_url="http://test", api_key="k"),
+        providers={
+            "test": ProviderConfig(
+                base_url="http://test",
+                api_key="k",
+                model="test-model",
+                provider_api="openai_chat",
+                client_protocol="codex_responses",
+            )
+        },
+        active_provider="test",
+    )
+    handler = OpenAIHandler(config)
+
+    # input_text is Codex Responses API text type, not multimodal
+    input_data = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Say"},
+                {"type": "input_text", "text": "hello"},
+            ],
+        }
+    ]
+    messages = handler._responses_input_to_messages(input_data)
+    assert messages[0]["content"] == "Say hello"
+
+
+def test_responses_input_converts_input_image_to_image_url() -> None:
+    """Responses API ``input_image`` parts must become Chat Completions image_url parts.
+
+    The Codex/Responses API uses ``{"type": "input_image", "image_url": "<url>"}``
+    with a plain string url.  The Chat Completions API expected by upstream
+    providers uses ``{"type": "image_url", "image_url": {"url": "<url>"}}``.
+    """
+    from agent_bridge.config import Config, ProviderConfig, UpstreamConfig
+    from agent_bridge.handlers.openai import OpenAIHandler
+
+    config = Config(
+        upstream=UpstreamConfig(base_url="http://test", api_key="k"),
+        providers={
+            "test": ProviderConfig(
+                base_url="http://test",
+                api_key="k",
+                model="test-model",
+                provider_api="openai_chat",
+                client_protocol="codex_responses",
+            )
+        },
+        active_provider="test",
+    )
+    handler = OpenAIHandler(config)
+
+    input_data = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "What color?"},
+                {"type": "input_image", "image_url": "data:image/png;base64,xyz"},
+            ],
+        }
+    ]
+    messages = handler._responses_input_to_messages(input_data)
+    assert len(messages) == 1
+    content = messages[0]["content"]
+    assert isinstance(content, list), "Content should be a list for multimodal input"
+    assert len(content) == 2
+    # text part normalised
+    assert content[0] == {"type": "text", "text": "What color?"}
+    # image part converted from input_image -> image_url with nested object
+    assert content[1]["type"] == "image_url"
+    assert isinstance(content[1]["image_url"], dict)
+    assert content[1]["image_url"]["url"] == "data:image/png;base64,xyz"

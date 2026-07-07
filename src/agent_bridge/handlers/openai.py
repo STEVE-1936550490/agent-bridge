@@ -280,7 +280,12 @@ class OpenAIHandler:
         return f"data: {json.dumps(chunk_data)}\n\n"
 
     def _content_to_text(self, content) -> str:
-        """Extract text from OpenAI/Codex content variants."""
+        """Extract text from OpenAI/Codex content variants.
+
+        Note: This method intentionally drops non-text content (images).
+        Use ``_content_to_chat_content`` when multimodal content must be
+        preserved for upstream forwarding.
+        """
         if isinstance(content, str):
             return content
 
@@ -296,6 +301,57 @@ class OpenAIHandler:
             return " ".join(text_parts)
 
         return ""
+
+    @staticmethod
+    def _is_multimodal_content(content) -> bool:
+        """Return True if content is a list containing non-text items (e.g. images)."""
+        if not isinstance(content, list):
+            return False
+        return any(
+            isinstance(item, dict)
+            and item.get("type") not in (None, "text", "input_text", "output_text")
+            for item in content
+        )
+
+    def _content_to_chat_content(self, content):
+        """Convert content to the Chat Completions message content format.
+
+        - For plain strings, return as-is.
+        - For multimodal lists (containing image_url / input_image etc.),
+          preserve the list and normalise to Chat Completions content parts
+          so images reach the upstream provider.
+        - For text-only lists, flatten to a string for compatibility.
+        """
+        if isinstance(content, str):
+            return content
+
+        if isinstance(content, list):
+            if self._is_multimodal_content(content):
+                # Preserve the multimodal content list format
+                result: list[dict] = []
+                for item in content:
+                    if isinstance(item, str):
+                        result.append({"type": "text", "text": item})
+                    elif isinstance(item, dict):
+                        item_type = item.get("type")
+                        if item_type in ("text", "input_text", "output_text"):
+                            result.append({"type": "text", "text": item.get("text", "")})
+                        elif item_type == "image_url":
+                            # Already Chat Completions shape; forward as-is.
+                            result.append(item)
+                        elif item_type == "input_image":
+                            # Responses API image part uses a plain string
+                            # url; convert to the Chat Completions nested
+                            # object expected by upstream providers.
+                            url = item.get("image_url") or item.get("url") or ""
+                            result.append({"type": "image_url", "image_url": {"url": url}})
+                        elif item.get("text"):
+                            result.append({"type": "text", "text": item["text"]})
+                return result
+            # Text-only list: flatten to string
+            return self._content_to_text(content)
+
+        return self._content_to_text(content)
 
     def _responses_tools_to_chat_tools(self, tools) -> list[dict] | None:
         """Convert Responses API function tools to Chat Completions tools."""
@@ -412,12 +468,11 @@ class OpenAIHandler:
             converted_messages.append(
                 {
                     "role": role if isinstance(role, str) else "user",
-                    "content": self._content_to_text(content),
+                    "content": self._content_to_chat_content(content),
                 }
             )
 
         return converted_messages
-
 
     async def handle_chat_completions(
         self, request: web.Request, session: "aiohttp.ClientSession | None"

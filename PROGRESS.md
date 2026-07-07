@@ -340,3 +340,93 @@ agent-bridge run -p openai-compatible --base-url http://127.0.0.1:8000/v1 --mode
 - 配置和安装流程不得覆盖用户已有 secrets。
 - token usage 必须区分真实上游返回和本地估算。
 - 每个阶段都要有可验证的验收结果，避免只完成结构不完成可用性。
+
+## TODO: 扩展模型兼容性
+
+### 现状
+- 目前主要支持 GLM 系列（GLM-4.x / 5.x），走 OpenAI Chat Completions 协议。
+- GLM 的 `reasoning_content` / `content` 分离解析已在 `parsers/glm.py` 中实现。
+- 其他 OpenAI 兼容 provider 理论上可用，但未逐一验证。
+
+### 待办
+1. **Qwen 多模态（图像）支持**
+   - Qwen-VL / Qwen2-VL 等带图像输入的模型在流式响应中可能有非标准格式。
+   - 需排查：
+     - 图像 content block 的 delta 格式是否被 GLMParser 正确解析。
+     - 多模态 content（image_url + text）在 `_content_to_text` 中的处理是否丢失图像信息。
+     - Responses API 的 `output_text` 格式是否只支持纯文本，图像输出需要额外事件类型。
+   - 可能需要新增 `ContentType.MULTIMODAL` 或扩展 parser 对图像 delta 的处理。
+
+2. **通用模型兼容性验证**
+   - 逐一验证主流 OpenAI 兼容 provider：
+     - DeepSeek（deepseek-chat / deepseek-reasoner）
+     - Qwen（qwen-turbo / qwen-plus / qwen-max / qwen-vl）
+     - Moonshot Kimi（moonshot-v1 / moonshot-vision）
+     - 豆包 / Doubao
+     - 百川 Baichuan
+     - 零一万物 Yi
+   - 每个模型验证：
+     - 流式格式是否标准 OpenAI SSE（choices/delta/usage）。
+     - reasoning_content 字段是否存在及格式。
+     - tool_calls 格式是否标准。
+     - stream_options.include_usage 是否支持。
+   - 对不兼容的格式在 parser 层做适配，不硬编码到 handler。
+
+3. **Parser 抽象化**
+   - 当前 `GLMParser` 名字暗示 GLM 专用，实际已解析通用 OpenAI 格式。
+   - 考虑重命名为 `OpenAIStreamParser` 或按 provider 分发。
+   - 保留 `GLMParser` 作为兼容别名。
+
+### 优先级
+- Qwen 图像模型兼容（高）
+- DeepSeek / Kimi 等纯文本模型兼容验证（中）
+- Parser 重命名和抽象化（低）
+
+## 2026-07-06: Qwen 图像模型 Debug 进展
+
+### 问题
+Codex 通过 AgentBridge 发送带图像的请求时，Qwen 模型返回 400 错误：
+`messages.content.type 参数非法，取值范围 ['text']`
+
+### 根因
+1. **`_responses_input_to_messages` 丢弃图像**：当 Responses API 的 input content 是 list（包含 text + image_url）时，代码调用 `_content_to_text()` 把整个 content 压成纯文本字符串，image_url 被完全丢弃，上游只收到文字。
+2. **`_content_to_text` 忽略 image_url**：只提取 `text`/`content`/`output` 字段，`type: image_url` 的 item 被跳过。
+
+### 修复（已完成）
+- 新增 `_is_multimodal_content()` 方法：检测 content list 是否包含非文本项（image_url 等）
+- 新增 `_content_to_chat_content()` 方法：
+  - 多模态 content → 保留 list 格式，完整转发 text + image_url 给上游
+  - 纯文本 content → 压成字符串（保持兼容）
+- `_responses_input_to_messages` 改用 `_content_to_chat_content` 替代 `_content_to_text`
+- 支持 `text`、`input_text`、`output_text`（Codex Responses API 格式）作为文本类型
+- 添加了 2 个单元测试验证
+
+### 验证结果
+- 直接调 MOMA API（bypass 代理）：✅ Qwen 图像请求成功，返回"红色"
+- 通过 AgentBridge 代理（/v1/responses）：✅ 图像正确转发，返回"红色"
+- 113 个测试全部通过
+
+### 注意事项
+- `Config` 构造时如果同时传了 `upstream` 和 `providers`，`__post_init__` 不会调 `apply_provider`，导致 `default_model` 可能不是 provider 配置的 model。生产环境通过 `from_file` 不受影响（`from_file` 会显式调 `apply_provider`）。
+- Chat Completions 直传（`/v1/chat/completions`）路径本身不经过 `_responses_input_to_messages` 转换，直接透传 body，所以如果客户端本身发的是正确的多模态格式，不需要额外处理。
+
+## 2026-07-07: 补全 `input_image` 格式转换
+
+### 问题
+2026-07-06 的修复只处理了 Chat Completions 原生 `image_url` 类型，但 Codex /
+Responses API 标准使用的图像类型是 `input_image`，其 `image_url` 字段是纯字符串
+URL（而非嵌套对象 `{"url": ...}`）。如果 Codex 发送 `input_image`，
+`_is_multimodal_content` 会把它识别为多模态（触发 list 保留），但在转换循环中
+会落入兜底的 `elif item.get("text")` 分支，由于图像没有 `text` 字段而被静默丢弃，
+导致上游仍然收不到图像。
+
+### 修复（已完成）
+- `_content_to_chat_content` 新增 `input_image` 分支：
+  - 将 `{"type": "input_image", "image_url": "<url>"}` 转换为
+    `{"type": "image_url", "image_url": {"url": "<url>"}}`（Chat Completions 标准）。
+  - 同时兼容 `url` 字段作为备用来源。
+- 新增单元测试 `test_responses_input_converts_input_image_to_image_url` 验证转换。
+- 代码已通过 black / isort 格式检查。
+
+### 验证
+- `101 passed, 15 skipped`。
