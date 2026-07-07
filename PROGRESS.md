@@ -372,15 +372,18 @@ agent-bridge run -p openai-compatible --base-url http://127.0.0.1:8000/v1 --mode
      - stream_options.include_usage 是否支持。
    - 对不兼容的格式在 parser 层做适配，不硬编码到 handler。
 
-3. **Parser 抽象化**
-   - 当前 `GLMParser` 名字暗示 GLM 专用，实际已解析通用 OpenAI 格式。
-   - 考虑重命名为 `OpenAIStreamParser` 或按 provider 分发。
-   - 保留 `GLMParser` 作为兼容别名。
+3. **Parser 抽象化** ✅ 已完成（2026-07-07）
+   - `GLMParser` 名字暗示 GLM 专用，实际已解析通用 OpenAI 格式。
+   - 已重命名 `GLMParser` → `OpenAIStreamParser`，`GLMStreamChunk` → `StreamChunk`。
+   - 保留 `GLMParser` / `GLMStreamChunk` 作为兼容别名（`GLMParser = OpenAIStreamParser`）。
+   - 更新 handlers/transformers/tests 使用新名字，补充兼容别名导入测试。
+   - 清理类内 docstring，移除 GLM-5.1 专用措辞，改为通用 OpenAI 兼容描述。
+   - `102 passed, 15 skipped`。
 
 ### 优先级
-- Qwen 图像模型兼容（高）
+- ~~Qwen 图像模型兼容（高）~~ ✅ 已完成
 - DeepSeek / Kimi 等纯文本模型兼容验证（中）
-- Parser 重命名和抽象化（低）
+- ~~Parser 重命名和抽象化（低）~~ ✅ 已完成
 
 ## 2026-07-06: Qwen 图像模型 Debug 进展
 

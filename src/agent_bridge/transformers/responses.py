@@ -10,7 +10,7 @@ from ..observability import (
     build_token_warning_text,
     evaluate_token_warning,
 )
-from ..parsers.glm import ContentType, GLMStreamChunk
+from ..parsers.glm import ContentType, StreamChunk
 
 
 class ResponsesTransformer:
@@ -299,7 +299,7 @@ class ResponsesTransformer:
         return f"event: response.completed\ndata: {json.dumps(event_data)}\n\n"
 
     async def transform(
-        self, chunks: AsyncIterator[GLMStreamChunk], include_reasoning: bool = False
+        self, chunks: AsyncIterator[StreamChunk], include_reasoning: bool = False
     ) -> AsyncIterator[str]:
         """
         Transform GLM Chat Completions chunks to Responses API format.

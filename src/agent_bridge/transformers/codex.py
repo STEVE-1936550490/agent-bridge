@@ -11,7 +11,7 @@ from ..observability import (
     build_token_warning_text,
     evaluate_token_warning,
 )
-from ..parsers.glm import ContentType, GLMStreamChunk
+from ..parsers.glm import ContentType, StreamChunk
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ class CodexTransformer:
         return "data: [DONE]\n\n"
 
     async def transform(
-        self, chunks: AsyncIterator[GLMStreamChunk], include_reasoning: bool = False
+        self, chunks: AsyncIterator[StreamChunk], include_reasoning: bool = False
     ) -> AsyncIterator[str]:
         """
         Transform GLM chunks to Codex format.

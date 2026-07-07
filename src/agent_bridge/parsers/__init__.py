@@ -1,5 +1,18 @@
-"""GLM parser package."""
+"""Streaming response parser package."""
 
-from .glm import ContentType, GLMParser, GLMStreamChunk
+from .glm import (
+    ContentType,
+    GLMParser,
+    GLMStreamChunk,
+    OpenAIStreamParser,
+    StreamChunk,
+)
 
-__all__ = ["GLMParser", "GLMStreamChunk", "ContentType"]
+__all__ = [
+    "OpenAIStreamParser",
+    "StreamChunk",
+    "ContentType",
+    # Backward-compatible aliases (legacy GLM-specific names).
+    "GLMParser",
+    "GLMStreamChunk",
+]

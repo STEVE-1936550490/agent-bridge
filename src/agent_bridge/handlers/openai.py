@@ -19,7 +19,7 @@ from ..observability import (
     build_token_warning_text,
     evaluate_token_warning,
 )
-from ..parsers.glm import ContentType, GLMParser
+from ..parsers.glm import ContentType, OpenAIStreamParser
 from ..transformers.codex import CodexResponseBuilder, CodexTransformer
 from ..transformers.responses import ResponsesTransformer
 
@@ -518,7 +518,7 @@ class OpenAIHandler:
                         upstream_resp.status,
                     )
 
-                parser = GLMParser()
+                parser = OpenAIStreamParser()
                 parsed_chunks = parser.parse_stream(upstream_resp)
 
                 if not client_wants_stream:
@@ -613,7 +613,7 @@ class OpenAIHandler:
                         upstream_resp.status,
                     )
 
-                parser = GLMParser()
+                parser = OpenAIStreamParser()
                 parsed_chunks = parser.parse_stream(upstream_resp)
 
                 if not client_wants_stream:
@@ -746,7 +746,7 @@ class OpenAIHandler:
                         upstream_resp.status,
                     )
 
-                parser = GLMParser()
+                parser = OpenAIStreamParser()
                 parsed_chunks = parser.parse_stream(upstream_resp)
 
                 if not client_wants_stream:

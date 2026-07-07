@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent_bridge.parsers.glm import ContentType, GLMStreamChunk
+from agent_bridge.parsers.glm import ContentType, StreamChunk
 from agent_bridge.transformers.codex import CodexTransformer
 from agent_bridge.transformers.responses import ResponsesTransformer
 
@@ -37,10 +37,10 @@ async def test_transform_stream():
     transformer = CodexTransformer()
 
     async def mock_chunks():
-        yield GLMStreamChunk(ContentType.CONTENT, "Hello", "raw1")
-        yield GLMStreamChunk(ContentType.REASONING, "Thinking", "raw2")
-        yield GLMStreamChunk(ContentType.CONTENT, " World", "raw3")
-        yield GLMStreamChunk(ContentType.DONE, "", "raw4", finish_reason="stop")
+        yield StreamChunk(ContentType.CONTENT, "Hello", "raw1")
+        yield StreamChunk(ContentType.REASONING, "Thinking", "raw2")
+        yield StreamChunk(ContentType.CONTENT, " World", "raw3")
+        yield StreamChunk(ContentType.DONE, "", "raw4", finish_reason="stop")
 
     chunks = []
     async for sse_line in transformer.transform(mock_chunks()):
@@ -57,9 +57,9 @@ async def test_transform_skip_reasoning():
     transformer = CodexTransformer()
 
     async def mock_chunks():
-        yield GLMStreamChunk(ContentType.REASONING, "Thinking...", "raw1")
-        yield GLMStreamChunk(ContentType.CONTENT, "Answer", "raw2")
-        yield GLMStreamChunk(ContentType.DONE, "", "raw3")
+        yield StreamChunk(ContentType.REASONING, "Thinking...", "raw1")
+        yield StreamChunk(ContentType.CONTENT, "Answer", "raw2")
+        yield StreamChunk(ContentType.DONE, "", "raw3")
 
     chunks = []
     async for sse_line in transformer.transform(mock_chunks()):
@@ -76,9 +76,9 @@ async def test_transform_include_reasoning():
     transformer = CodexTransformer()
 
     async def mock_chunks():
-        yield GLMStreamChunk(ContentType.REASONING, "Thinking...", "raw1")
-        yield GLMStreamChunk(ContentType.CONTENT, "Answer", "raw2")
-        yield GLMStreamChunk(ContentType.DONE, "", "raw3")
+        yield StreamChunk(ContentType.REASONING, "Thinking...", "raw1")
+        yield StreamChunk(ContentType.CONTENT, "Answer", "raw2")
+        yield StreamChunk(ContentType.DONE, "", "raw3")
 
     chunks = []
     async for sse_line in transformer.transform(mock_chunks(), include_reasoning=True):
@@ -95,7 +95,7 @@ async def test_responses_transform_tool_call_stream():
     transformer = ResponsesTransformer()
 
     async def mock_chunks():
-        yield GLMStreamChunk(
+        yield StreamChunk(
             ContentType.TOOL_CALL,
             "",
             "raw1",
@@ -108,7 +108,7 @@ async def test_responses_transform_tool_call_stream():
                 }
             ],
         )
-        yield GLMStreamChunk(
+        yield StreamChunk(
             ContentType.TOOL_CALL,
             "",
             "raw2",
@@ -119,7 +119,7 @@ async def test_responses_transform_tool_call_stream():
                 }
             ],
         )
-        yield GLMStreamChunk(ContentType.DONE, "", "raw3", finish_reason="tool_calls")
+        yield StreamChunk(ContentType.DONE, "", "raw3", finish_reason="tool_calls")
 
     events = []
     async for sse_event in transformer.transform(mock_chunks()):
@@ -134,12 +134,10 @@ async def test_responses_transform_tool_call_stream():
     assert '{\\"cmd\\": \\"pwd\\"}' in text
 
 
-
-
 @pytest.mark.asyncio
 async def test_codex_transformer_injects_token_warning_exceeded() -> None:
     """CodexTransformer should inject warning text when tokens exceed max."""
-    from agent_bridge.parsers.glm import ContentType, GLMStreamChunk
+    from agent_bridge.parsers.glm import ContentType, StreamChunk
     from agent_bridge.transformers.codex import CodexTransformer
 
     transformer = CodexTransformer(
@@ -149,8 +147,8 @@ async def test_codex_transformer_injects_token_warning_exceeded() -> None:
     )
 
     async def mock_chunks():
-        yield GLMStreamChunk(ContentType.CONTENT, "Hello", "raw1")
-        yield GLMStreamChunk(
+        yield StreamChunk(ContentType.CONTENT, "Hello", "raw1")
+        yield StreamChunk(
             ContentType.DONE,
             "",
             "raw2",
@@ -163,6 +161,7 @@ async def test_codex_transformer_injects_token_warning_exceeded() -> None:
         chunks.append(sse_line)
 
     import json as _json
+
     combined = "".join(chunks)
     # Decode JSON content to check for Chinese text
     all_text = ""
@@ -185,7 +184,7 @@ async def test_codex_transformer_injects_token_warning_exceeded() -> None:
 @pytest.mark.asyncio
 async def test_codex_transformer_injects_token_warning_approaching() -> None:
     """CodexTransformer should inject warning text when tokens approach max."""
-    from agent_bridge.parsers.glm import ContentType, GLMStreamChunk
+    from agent_bridge.parsers.glm import ContentType, StreamChunk
     from agent_bridge.transformers.codex import CodexTransformer
 
     transformer = CodexTransformer(
@@ -195,8 +194,8 @@ async def test_codex_transformer_injects_token_warning_approaching() -> None:
     )
 
     async def mock_chunks():
-        yield GLMStreamChunk(ContentType.CONTENT, "Hello", "raw1")
-        yield GLMStreamChunk(
+        yield StreamChunk(ContentType.CONTENT, "Hello", "raw1")
+        yield StreamChunk(
             ContentType.DONE,
             "",
             "raw2",
@@ -209,6 +208,7 @@ async def test_codex_transformer_injects_token_warning_approaching() -> None:
         chunks.append(sse_line)
 
     import json as _json
+
     combined = "".join(chunks)
     all_text = ""
     for line in combined.split("\n"):
@@ -228,7 +228,7 @@ async def test_codex_transformer_injects_token_warning_approaching() -> None:
 @pytest.mark.asyncio
 async def test_codex_transformer_no_warning_when_ok() -> None:
     """CodexTransformer should not inject warning when tokens are well below max."""
-    from agent_bridge.parsers.glm import ContentType, GLMStreamChunk
+    from agent_bridge.parsers.glm import ContentType, StreamChunk
     from agent_bridge.transformers.codex import CodexTransformer
 
     transformer = CodexTransformer(
@@ -238,8 +238,8 @@ async def test_codex_transformer_no_warning_when_ok() -> None:
     )
 
     async def mock_chunks():
-        yield GLMStreamChunk(ContentType.CONTENT, "Hello", "raw1")
-        yield GLMStreamChunk(
+        yield StreamChunk(ContentType.CONTENT, "Hello", "raw1")
+        yield StreamChunk(
             ContentType.DONE,
             "",
             "raw2",
@@ -258,7 +258,7 @@ async def test_codex_transformer_no_warning_when_ok() -> None:
 @pytest.mark.asyncio
 async def test_codex_transformer_no_warning_when_disabled() -> None:
     """CodexTransformer should not inject warning when max_input_tokens is 0."""
-    from agent_bridge.parsers.glm import ContentType, GLMStreamChunk
+    from agent_bridge.parsers.glm import ContentType, StreamChunk
     from agent_bridge.transformers.codex import CodexTransformer
 
     transformer = CodexTransformer(
@@ -268,8 +268,8 @@ async def test_codex_transformer_no_warning_when_disabled() -> None:
     )
 
     async def mock_chunks():
-        yield GLMStreamChunk(ContentType.CONTENT, "Hello", "raw1")
-        yield GLMStreamChunk(
+        yield StreamChunk(ContentType.CONTENT, "Hello", "raw1")
+        yield StreamChunk(
             ContentType.DONE,
             "",
             "raw2",
@@ -288,7 +288,7 @@ async def test_codex_transformer_no_warning_when_disabled() -> None:
 @pytest.mark.asyncio
 async def test_responses_transformer_injects_token_warning() -> None:
     """ResponsesTransformer should inject warning text when tokens exceed max."""
-    from agent_bridge.parsers.glm import ContentType, GLMStreamChunk
+    from agent_bridge.parsers.glm import ContentType, StreamChunk
     from agent_bridge.transformers.responses import ResponsesTransformer
 
     transformer = ResponsesTransformer(
@@ -298,8 +298,8 @@ async def test_responses_transformer_injects_token_warning() -> None:
     )
 
     async def mock_chunks():
-        yield GLMStreamChunk(ContentType.CONTENT, "Hello", "raw1")
-        yield GLMStreamChunk(
+        yield StreamChunk(ContentType.CONTENT, "Hello", "raw1")
+        yield StreamChunk(
             ContentType.DONE,
             "",
             "raw2",
@@ -312,6 +312,7 @@ async def test_responses_transformer_injects_token_warning() -> None:
         events.append(sse_event)
 
     import json as _json
+
     text = "".join(events)
     # Decode delta text from SSE events
     all_text = ""
