@@ -79,7 +79,32 @@ class OpenAIHandler:
         # streaming chunk. Providers that ignore this field are unaffected.
         payload.setdefault("stream_options", {})["include_usage"] = True
 
+        # Normalise message roles for upstream providers.
+        # Codex/OpenAI reasoning models use the ``developer`` role (introduced
+        # for o1/o3/gpt-5) as a system-level instruction channel. Most non-OpenAI
+        # Chat Completions providers (GLM, Qwen, etc.) only accept the classic
+        # roles ['system', 'assistant', 'user', 'tool', 'function'] and reject
+        # ``developer`` with a 400 error. Map ``developer`` -> ``system``
+        # because they are semantically equivalent and ``system`` is
+        # universally supported.
+        self._normalize_message_roles(payload.get("messages"))
+
         return url, headers, payload
+
+    @staticmethod
+    def _normalize_message_roles(messages: list[dict] | None) -> None:
+        """Rewrite message roles that upstream providers may reject in place.
+
+        Currently maps the OpenAI ``developer`` role to ``system`` because
+        reasoning-capable Codex clients send ``developer`` for system
+        instructions, while non-OpenAI Chat Completions providers (GLM, Qwen,
+        and most others) only recognise ``system``.
+        """
+        if not isinstance(messages, list):
+            return
+        for message in messages:
+            if isinstance(message, dict) and message.get("role") == "developer":
+                message["role"] = "system"
 
     @staticmethod
     def _extract_reasoning_effort(body: dict) -> str | None:

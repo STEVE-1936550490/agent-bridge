@@ -433,3 +433,37 @@ URL（而非嵌套对象 `{"url": ...}`）。如果 Codex 发送 `input_image`�
 
 ### 验证
 - `101 passed, 15 skipped`。
+
+## 2026-07-07: 修复 `developer` 角色导致 Qwen 等非 OpenAI provider 400 报错
+
+### 问题
+使用 `qwen3.6-plus` 时上游返回 400：
+
+```
+developer is not one of ['system', 'assistant', 'user', 'tool', 'function'] -
+'messages.['0].role'
+```
+
+### 原因
+Codex 客户端在 Responses API 请求里用 `developer` 角色发送系统级指令。这是
+OpenAI 为 o1/o3/gpt-5 等推理模型引入的新角色，语义上等价于传统的 `system`
+（"开发者指令" vs "系统消息"，只是更准确的命名）。AgentBridge 把 Responses
+`input` 转成 Chat Completions `messages` 后原样透传了 `developer` 角色，但
+Qwen / GLM 等非 OpenAI 的 Chat Completions provider 只实现了经典五角色
+`['system', 'assistant', 'user', 'tool', 'function']`，遇到 `developer` 直接
+400 拒绝。
+
+`developer` 指令本身是 Codex 主动注入的系统 prompt，内容包括 Codex 内置行为
+约束、`AGENTS.md`/`CLAUDE.md` 等项目指令、以及工具说明。AgentBridge 只是中转，
+不负责生成这些内容。
+
+### 修复
+在 `_prepare_upstream_request`（`/v1/responses` 和 `/v1/chat/completions` 两个
+端点的共同出口）里新增 `_normalize_message_roles` 方法，在 payload 发往上游前
+对 `messages` 原地归一化：`developer` → `system`。两者语义等价，`system` 是所有
+provider 普遍支持的。这与 OpenAI 自家在 Chat Completions API 里对 `developer`
+的处理一致。
+
+### 验证
+- 新增 3 个单元测试 + 2 个集成测试（复现 qwen3.6-plus 真实场景）
+- `105 passed, 17 skipped`（skipped 均为沙箱无法绑定本地 TCP 的既有集成测试）

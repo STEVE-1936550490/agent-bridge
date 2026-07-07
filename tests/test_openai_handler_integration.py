@@ -822,3 +822,112 @@ def test_responses_input_converts_input_image_to_image_url() -> None:
     assert content[1]["type"] == "image_url"
     assert isinstance(content[1]["image_url"], dict)
     assert content[1]["image_url"]["url"] == "data:image/png;base64,xyz"
+
+
+def test_normalize_message_roles_maps_developer_to_system() -> None:
+    """The OpenAI ``developer`` role must be mapped to ``system`` for upstream.
+
+    Codex/reasoning models use ``developer`` for system-level instructions,
+    but non-OpenAI Chat Completions providers (GLM, Qwen, etc.) only accept
+    ``['system', 'assistant', 'user', 'tool', 'function']`` and reject
+    ``developer`` with a 400 error.
+    """
+    from agent_bridge.handlers.openai import OpenAIHandler
+
+    messages = [
+        {"role": "developer", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "hi"},
+    ]
+    OpenAIHandler._normalize_message_roles(messages)
+    assert messages[0]["role"] == "system"
+    assert messages[1]["role"] == "user"
+
+
+def test_normalize_message_roles_preserves_other_roles() -> None:
+    """Roles other than ``developer`` must be left untouched."""
+    from agent_bridge.handlers.openai import OpenAIHandler
+
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "assistant", "content": "hi"},
+        {"role": "tool", "tool_call_id": "1", "content": "out"},
+    ]
+    OpenAIHandler._normalize_message_roles(messages)
+    assert messages[0]["role"] == "system"
+    assert messages[1]["role"] == "assistant"
+    assert messages[2]["role"] == "tool"
+
+
+def test_normalize_message_roles_handles_invalid_input() -> None:
+    """The normaliser must not raise on missing or malformed messages."""
+    from agent_bridge.handlers.openai import OpenAIHandler
+
+    OpenAIHandler._normalize_message_roles(None)
+    OpenAIHandler._normalize_message_roles([])
+    OpenAIHandler._normalize_message_roles(["not a dict", 42, None])
+
+
+@pytest.mark.asyncio
+async def test_chat_completions_developer_role_normalized_upstream() -> None:
+    """A ``developer`` role in a Chat Completions request becomes ``system`` upstream."""
+    seen_payloads: list[dict] = []
+    upstream_runner, upstream_url = await _start_mock_upstream(seen_payloads)
+    proxy_runner, proxy_url = await _start_proxy(upstream_url)
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{proxy_url}/v1/chat/completions",
+                json={
+                    "model": "qwen3.6-plus",
+                    "messages": [
+                        {"role": "developer", "content": "You are a coding agent."},
+                        {"role": "user", "content": "Say hello"},
+                    ],
+                    "stream": True,
+                },
+            ) as response:
+                assert response.status == 200
+                await response.text()
+
+        roles = [m["role"] for m in seen_payloads[0]["messages"]]
+        assert "developer" not in roles
+        assert roles == ["system", "user"]
+    finally:
+        await proxy_runner.cleanup()
+        await upstream_runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_responses_developer_role_normalized_upstream() -> None:
+    """A ``developer`` role in a Responses API request becomes ``system`` upstream.
+
+    This reproduces the real-world failure with qwen3.6-plus where Codex sends a
+    ``developer`` system message that the provider rejects with a 400 error.
+    """
+    seen_payloads: list[dict] = []
+    upstream_runner, upstream_url = await _start_mock_upstream(seen_payloads)
+    proxy_runner, proxy_url = await _start_proxy(upstream_url)
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{proxy_url}/v1/responses",
+                json={
+                    "model": "qwen3.6-plus",
+                    "input": [
+                        {"role": "developer", "content": "You are a coding agent."},
+                        {"role": "user", "content": "Say hello"},
+                    ],
+                    "stream": True,
+                },
+            ) as response:
+                assert response.status == 200
+                await response.text()
+
+        roles = [m["role"] for m in seen_payloads[0]["messages"]]
+        assert "developer" not in roles
+        assert roles == ["system", "user"]
+    finally:
+        await proxy_runner.cleanup()
+        await upstream_runner.cleanup()
