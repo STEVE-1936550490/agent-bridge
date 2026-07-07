@@ -148,17 +148,44 @@ curl http://127.0.0.1:17681/health
 
 ## 配置示例
 
+一个 provider = 一个"平台 + 模型"组合。所有 provider 共用同一套字段，
+区别只在于上游模型本身是否支持图像等能力——代理会自动透传多模态内容，
+**不需要为视觉模型加额外开关**。
+
 ```yaml
-active_provider: "moma_glm51"
-default_model: "ZHIPU/GLM-5.1"
+active_provider: "moma_glm52"
+default_model: "ZHIPU/GLM-5.2"
 
 providers:
+  # ── 纯文本对话模型 ──
+  # GLM-5.x：擅长中文对话和推理，不支持图像输入。
+  moma_glm52:
+    base_url: "https://moma.cmecloud.cn/v1"
+    api_key_env: "AGENT_BRIDGE_API_KEY"
+    model: "ZHIPU/GLM-5.2"
+    provider_api: "openai_chat"
+    client_protocol: "codex_responses"
+    reasoning_mode: "passthrough"
+
   moma_glm51:
     base_url: "https://moma.cmecloud.cn/v1"
     api_key_env: "AGENT_BRIDGE_API_KEY"
     model: "ZHIPU/GLM-5.1"
     provider_api: "openai_chat"
     client_protocol: "codex_responses"
+    reasoning_mode: "thinking"          # GLM 只支持开/关思考
+
+  # ── 视觉模型（支持图像输入）──
+  # Qwen-VL / Qwen3-VL 等：支持图像输入，可用于图片问答。
+  # 配置方式与纯文本模型完全一样，代理会自动把 Codex 发来的
+  # 图片（image_url / input_image）透传给上游。
+  moma_qwen_vl:
+    base_url: "https://moma.cmecloud.cn/v1"
+    api_key_env: "AGENT_BRIDGE_API_KEY"
+    model: "Qwen/Qwen3-VL"               # MOMA 上的视觉模型 ID，按实际填写
+    provider_api: "openai_chat"
+    client_protocol: "codex_responses"
+    reasoning_mode: "passthrough"
 
 server:
   host: "0.0.0.0"
@@ -168,30 +195,14 @@ logging:
   level: "INFO"
 ```
 
-同一平台多个模型就配置多个 provider profile：
-
-```yaml
-providers:
-  moma_glm51:
-    base_url: "https://moma.cmecloud.cn/v1"
-    api_key_env: "AGENT_BRIDGE_API_KEY"
-    model: "ZHIPU/GLM-5.1"
-    provider_api: "openai_chat"
-    client_protocol: "codex_responses"
-
-  moma_glm52:
-    base_url: "https://moma.cmecloud.cn/v1"
-    api_key_env: "AGENT_BRIDGE_API_KEY"
-    model: "ZHIPU/GLM-5.2"
-    provider_api: "openai_chat"
-    client_protocol: "codex_responses"
-```
-
-启动时选择：
+启动时选择 provider：
 
 ```bash
-agent-bridge run -p moma_glm52
+agent-bridge run -p moma_glm52        # 纯文本对话
+agent-bridge run -p moma_qwen_vl      # 视觉模型（可读图）
 ```
+
+> 完整字段说明见 `config.yaml.example`。
 
 ## 协议兼容矩阵
 

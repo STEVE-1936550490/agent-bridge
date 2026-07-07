@@ -2,39 +2,86 @@
 # Copy this file to config.yaml and fill in your values:
 #   cp config.yaml.example config.yaml
 
-upstream:
-  # GLM platform API endpoint
-  base_url: "https://moma.cmecloud.cn/v1"
-  # API key - either set directly or use environment variable expansion
-  api_key: "${AGENT_BRIDGE_API_KEY}"
-  # Or set directly (NOT recommended for git-tracked files):
-  # api_key: "your-api-key-here"
+# ──────────────────────────────────────────────────────────────────────
+# Provider 配置
+# ──────────────────────────────────────────────────────────────────────
+# 一个 provider = 一个"平台 + 模型"组合。
+# 启动时用 -p <provider名> 切换，例如:
+#   agent-bridge run -p moma_glm52      # 纯文本对话
+#   agent-bridge run -p moma_qwen_vl     # 视觉模型（可读图）
+#
+# 所有 provider 共用同一套字段，不需要为视觉模型加额外开关。
+# 区别只在于上游模型本身是否支持图像输入——代理会自动透传多模态内容。
 
-# Provider-aware configuration. Use provider names like `<platform>_<model>`.
-active_provider: "moma_glm51"
-default_model: "ZHIPU/GLM-5.1"
+active_provider: "moma_glm52"          # 默认启动的 provider
+default_model: "ZHIPU/GLM-5.2"
 
 providers:
+  # ── 纯文本对话模型 ──────────────────────────────────────────
+  # GLM-5.x 系列：擅长中文对话和推理，不支持图像输入。
+  moma_glm52:
+    base_url: "https://moma.cmecloud.cn/v1"
+    api_key_env: "AGENT_BRIDGE_API_KEY"
+    model: "ZHIPU/GLM-5.2"
+    provider_api: "openai_chat"         # openai_chat | openai_responses | anthropic_messages
+    client_protocol: "codex_responses"
+    reasoning_mode: "passthrough"       # passthrough | thinking | none
+    max_input_tokens: 130000            # 输入 token 上限
+
   moma_glm51:
     base_url: "https://moma.cmecloud.cn/v1"
     api_key_env: "AGENT_BRIDGE_API_KEY"
     model: "ZHIPU/GLM-5.1"
-    provider_api: "openai_chat"       # openai_chat | openai_responses | anthropic_messages
+    provider_api: "openai_chat"
     client_protocol: "codex_responses"
-    reasoning_mode: "thinking"        # passthrough | thinking | none (GLM 只支持开/关思考)
-    max_input_tokens: 130000           # 输入 token 上限
+    reasoning_mode: "thinking"          # GLM 只支持 thinking 开/关
+    max_input_tokens: 130000
 
+  # ── 视觉模型（支持图像输入）──────────────────────────────────
+  # Qwen-VL / Qwen3-VL 等：支持图像输入，可用于图片问答。
+  # 配置方式与纯文本模型完全一样，代理会自动把 Codex 发来的
+  # 图片（image_url / input_image）透传给上游，无需额外开关。
+  #
+  # moma_qwen_vl:
+  #   base_url: "https://moma.cmecloud.cn/v1"
+  #   api_key_env: "AGENT_BRIDGE_API_KEY"
+  #   model: "Qwen/Qwen3-VL"              # MOMA 上的视觉模型 ID，按实际填写
+  #   provider_api: "openai_chat"
+  #   client_protocol: "codex_responses"
+  #   reasoning_mode: "passthrough"
+  #   max_input_tokens: 130000
+
+# ──────────────────────────────────────────────────────────────────────
+# API Key
+# ──────────────────────────────────────────────────────────────────────
+# 推荐用环境变量（在 ~/.bashrc 里 export）:
+#   export AGENT_BRIDGE_API_KEY="your-key"
+#
+# Provider 通过 api_key_env 引用环境变量名。
+# 也可以直接写 api_key（不推荐提交到 Git）。
+
+upstream:
+  base_url: "https://moma.cmecloud.cn/v1"
+  api_key: "${AGENT_BRIDGE_API_KEY}"
+
+# ──────────────────────────────────────────────────────────────────────
 # Token 用量提醒
-# token_warning_ratio: 输入 token 达到 max_input_tokens 的多少比例时发出"接近上限"警告（默认 0.85）
-# max_input_tokens:    全局默认输入 token 上限，0 = 不检查；provider 级 max_input_tokens 优先
+# ──────────────────────────────────────────────────────────────────────
+# token_warning_ratio: 输入 token 达到上限的多少比例时发出"接近上限"警告
+# max_input_tokens:    全局默认上限，0 = 不检查；provider 级 max_input_tokens 优先
+
 token_warning_ratio: 0.85
 max_input_tokens: 130000
+
+# ──────────────────────────────────────────────────────────────────────
+# 服务器
+# ──────────────────────────────────────────────────────────────────────
 
 server:
   host: "0.0.0.0"
   port: 17681
 
-mode: "codex"  # codex
+mode: "codex"
 
 logging:
   level: "INFO"
