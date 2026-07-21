@@ -95,7 +95,80 @@ class OpenAIHandler:
         # by oversized base64 image payloads.
         self._compress_inline_images(payload.get("messages"))
 
+        # Repair broken tool-call / tool-response pairing.
+        # Codex sometimes sends a conversation history where an assistant
+        # tool_calls message is not followed by the matching tool
+        # response (e.g. after history truncation or an interrupted turn).
+        # Most upstream providers (MOMA, Kimi, Qwen …) strictly require every
+        # tool_call_id to have a corresponding tool message and reject
+        # the whole request with HTTP 400 otherwise.  We backfill placeholder
+        # tool messages so the request is always structurally valid.
+        self._repair_tool_call_messages(payload.get("messages"))
+
         return url, headers, payload
+
+    @staticmethod
+    def _repair_tool_call_messages(messages: list[dict] | None) -> None:
+        """Backfill missing tool response messages in place.
+
+        OpenAI Chat Completions (and most compatible upstreams) require that
+        every assistant message containing tool_calls is immediately
+        followed by a tool message for *each* tool_call_id.
+
+        Codex occasionally sends a history where this invariant is broken —
+        for instance when the conversation is truncated or a tool call was
+        interrupted.  Instead of letting the upstream reject the whole request
+        with HTTP 400, we insert synthetic tool messages with a neutral
+        placeholder body right after the offending assistant message.
+
+        The placeholder is designed to be informative yet harmless:
+        "[no tool output]".
+        """
+        if not isinstance(messages, list):
+            return
+
+        # Collect the set of tool_call_ids that already have a tool response.
+        answered_ids: set[str] = set()
+        for msg in messages:
+            if (
+                isinstance(msg, dict)
+                and msg.get("role") == "tool"
+                and isinstance(msg.get("tool_call_id"), str)
+            ):
+                answered_ids.add(msg["tool_call_id"])
+
+        # Walk through messages; whenever we find an assistant message with
+        # tool_calls whose ids are not all answered, insert placeholder tool
+        # messages right after it.
+        insertions: list[tuple[int, list[dict]]] = []
+        for i, msg in enumerate(messages):
+            if not isinstance(msg, dict):
+                continue
+            if msg.get("role") != "assistant":
+                continue
+            tool_calls = msg.get("tool_calls")
+            if not isinstance(tool_calls, list) or not tool_calls:
+                continue
+
+            missing: list[dict] = []
+            for tc in tool_calls:
+                if not isinstance(tc, dict):
+                    continue
+                tc_id = tc.get("id")
+                if isinstance(tc_id, str) and tc_id not in answered_ids:
+                    missing.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_id,
+                            "content": "[no tool output]",
+                        }
+                    )
+            if missing:
+                insertions.append((i + 1, missing))
+
+        # Apply insertions in reverse order so indices stay valid.
+        for idx, new_msgs in reversed(insertions):
+            messages[idx:idx] = new_msgs
 
     @staticmethod
     def _normalize_message_roles(messages: list[dict] | None) -> None:
