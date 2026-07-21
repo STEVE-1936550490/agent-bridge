@@ -19,6 +19,7 @@ from ..observability import (
     build_token_warning_text,
     evaluate_token_warning,
 )
+from ..image_utils import compress_data_url, is_data_url_image
 from ..parsers.glm import ContentType, OpenAIStreamParser
 from ..transformers.codex import CodexResponseBuilder, CodexTransformer
 from ..transformers.responses import ResponsesTransformer
@@ -89,6 +90,11 @@ class OpenAIHandler:
         # universally supported.
         self._normalize_message_roles(payload.get("messages"))
 
+        # Compress large inline images (data URLs) so the request body stays
+        # within upstream gateway limits.  This prevents 401/413 errors caused
+        # by oversized base64 image payloads.
+        self._compress_inline_images(payload.get("messages"))
+
         return url, headers, payload
 
     @staticmethod
@@ -105,6 +111,39 @@ class OpenAIHandler:
         for message in messages:
             if isinstance(message, dict) and message.get("role") == "developer":
                 message["role"] = "system"
+
+    def _compress_inline_images(self, messages: list[dict] | None) -> None:
+        """Downscale and re-encode large inline base64 images in messages.
+
+        Codex sends images as ``data:image/...;base64,...`` data URLs that can
+        be several megabytes.  Some upstream gateways reject these oversized
+        bodies with a 401/413 error.  When image compression is enabled in the
+        config, each inline image is downscaled and re-encoded before being
+        forwarded upstream.
+        """
+        if not isinstance(messages, list):
+            return
+        img_cfg = self.config.image_compression
+        if not img_cfg.enabled:
+            return
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                if not isinstance(part, dict) or part.get("type") != "image_url":
+                    continue
+                image_url_obj = part.get("image_url")
+                if isinstance(image_url_obj, dict):
+                    url = image_url_obj.get("url")
+                    if is_data_url_image(url):
+                        image_url_obj["url"] = compress_data_url(
+                            url,
+                            max_dim=img_cfg.max_dim,
+                            quality=img_cfg.quality,
+                        )
 
     @staticmethod
     def _extract_reasoning_effort(body: dict) -> str | None:
@@ -126,7 +165,13 @@ class OpenAIHandler:
     def _apply_reasoning_to_chat_body(self, chat_body: dict, effort: str | None) -> None:
         """Translate a client reasoning effort into upstream fields.
 
-        - ``passthrough``: forward ``reasoning_effort`` as-is (OpenAI standard).
+        - ``auto`` (default): forward ``reasoning_effort`` only when the
+          upstream is the official OpenAI API.  Most third-party OpenAI-
+          compatible providers (MOMA, Kimi, DeepSeek, Qwen, ...) do not
+          recognise this field and reject the request with a 400 error, so
+          for them the field is dropped silently.
+        - ``passthrough``: always forward ``reasoning_effort`` as-is
+          (OpenAI standard) regardless of the upstream.
         - ``thinking``: map low efforts to ``thinking: disabled`` and high
           efforts to ``thinking: enabled`` (GLM / Zhipu convention).
         - ``none``: do not add any reasoning field.
@@ -140,8 +185,30 @@ class OpenAIHandler:
             thinking_type = "disabled" if effort in {"minimal", "low"} else "enabled"
             chat_body["thinking"] = {"type": thinking_type}
             return
+        if self.reasoning_mode == "auto":
+            # Only forward reasoning_effort to the official OpenAI API, which
+            # is the only provider that defines this field.  Third-party
+            # OpenAI-compatible providers reject unknown fields with 400.
+            if self._upstream_supports_reasoning_effort():
+                chat_body["reasoning_effort"] = effort
+            return
         # passthrough: forward the standard OpenAI field.
         chat_body["reasoning_effort"] = effort
+
+    def _upstream_supports_reasoning_effort(self) -> bool:
+        """Return True when the upstream is the official OpenAI API.
+
+        ``reasoning_effort`` is an OpenAI-specific field for o-series models.
+        Third-party OpenAI-compatible providers (MOMA, Kimi, DeepSeek, Qwen,
+        etc.) do not recognise it and may reject the request.  We only forward
+        it when the provider base URL points at ``api.openai.com``.
+        """
+        host = self.upstream_url
+        # Strip scheme and path, keep only the host portion.
+        if "://" in host:
+            host = host.split("://", 1)[1]
+        host = host.split("/", 1)[0]
+        return host == "api.openai.com" or host.endswith(".openai.com")
 
     def _error_response(self, message: str, status: int) -> web.Response:
         """Return an OpenAI-shaped error response."""

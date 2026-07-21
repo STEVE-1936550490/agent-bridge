@@ -165,7 +165,7 @@ providers:
     model: "ZHIPU/GLM-5.2"
     provider_api: "openai_chat"
     client_protocol: "codex_responses"
-    reasoning_mode: "passthrough"
+    reasoning_mode: "auto"
 
   moma_glm51:
     base_url: "https://moma.cmecloud.cn/v1"
@@ -185,7 +185,7 @@ providers:
     model: "Qwen/Qwen3-VL"               # MOMA 上的视觉模型 ID，按实际填写
     provider_api: "openai_chat"
     client_protocol: "codex_responses"
-    reasoning_mode: "passthrough"
+    reasoning_mode: "auto"
 
 server:
   host: "0.0.0.0"
@@ -246,9 +246,15 @@ Codex 和部分客户端通过 `reasoning: {"effort": "minimal"|"low"|"medium"|"
 
 | reasoning_mode | 行为 | 适用 provider |
 |----------------|------|---------------|
-| `passthrough`（默认） | 直接把 `reasoning_effort` 透传给上游 | OpenAI 官方等标准 provider |
+| `auto`（默认） | 仅对 OpenAI 官方 API (`api.openai.com`) 转发 `reasoning_effort`，其他 provider 不发送 | 所有 provider（推荐） |
+| `passthrough` | 直接把 `reasoning_effort` 透传给上游（不管上游是否支持） | OpenAI 官方等标准 provider |
 | `thinking` | effort 映射成 `thinking: {"type": "enabled"/"disabled"}` | 智谱 GLM / MOMA（只支持开/关，不支持强度梯度） |
 | `none` | 不处理，不向上游发送任何 reasoning 字段 | 明确不需要调节的 provider |
+
+> **注意**：`reasoning_effort` 是 OpenAI o 系列模型专属字段。MOMA、Kimi、DeepSeek、
+> Qwen 等第三方 OpenAI 兼容 provider 不认识该字段，发送后可能返回 400 错误。
+> 默认 `auto` 模式会自动检测上游是否为 OpenAI 官方 API，只有官方 API 才转发该字段，
+> 因此 Kimi/Kimi-K3 等模型应使用 `auto`（或 `none`）模式。
 
 `thinking` 模式的映射规则（探测确认 GLM 上游只支持开/关二态）：
 
@@ -293,6 +299,25 @@ model_reasoning_effort = "high"   # minimal|low|medium|high
 Codex 会把这个值放进请求的 `reasoning.effort` 字段发给 AgentBridge，AgentBridge 再
 按 provider 的 `reasoning_mode` 转换后转发给上游。用户**不需要安装额外脚本**，只要
 通过 `agent-bridge run` / `agent-bridge start` 启动（已有的正常流程），映射就自动生效。
+
+## 内联图片压缩
+
+Codex 发送图片时使用 `data:image/...;base64,...` 内联格式。高分辨率截图/照片编码后
+可达数 MB，部分上游网关会因请求体过大返回 401/413 错误。
+
+AgentBridge 在代理层自动对大图做降采样和重新编码，大幅减小请求体：
+
+```yaml
+image_compression:
+  enabled: true        # 默认开启
+  max_dim: 2048        # 最大宽/高像素，超过则等比缩小
+  quality: 85          # JPEG 质量 (1-100)，带透明度的图片自动用 PNG
+```
+
+- 需要 Pillow（`pip install Pillow`），未安装时自动降级为不压缩。
+- 小于 50KB 的图片不压缩。
+- 压缩后若体积反而变大则保留原图。
+- HTTP/HTTPS 图片 URL 不受影响（仅处理 base64 data URL）。
 
 ## 观测
 

@@ -80,7 +80,7 @@ def _add_provider_args(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--reasoning-mode",
-        choices=["passthrough", "thinking", "none"],
+        choices=["auto", "passthrough", "thinking", "none"],
         help="How to translate reasoning effort for the upstream provider",
     )
 
@@ -337,9 +337,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     configure_parser.add_argument(
         "--reasoning-mode",
-        choices=["passthrough", "thinking", "none"],
+        choices=["auto", "passthrough", "thinking", "none"],
         default=None,
-        help="Reasoning effort translation mode (default: passthrough)",
+        help="Reasoning effort translation mode (default: auto)",
     )
     configure_parser.add_argument("--host", default=None)
     configure_parser.add_argument("--port", type=int, default=None)

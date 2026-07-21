@@ -36,7 +36,7 @@ def test_configure_provider_writes_provider_config_from_flags(tmp_path: Path) ->
         "model": "local-model",
         "provider_api": "openai_chat",
         "client_protocol": "codex_responses",
-        "reasoning_mode": "passthrough",
+        "reasoning_mode": "auto",
     }
     assert data["upstream"] == {
         "base_url": "http://127.0.0.1:8000/v1",

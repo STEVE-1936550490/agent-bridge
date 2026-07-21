@@ -18,7 +18,7 @@ DEFAULT_API_KEY_ENV = "AGENT_BRIDGE_API_KEY"
 DEFAULT_MODEL = "ZHIPU/GLM-5.1"
 DEFAULT_PROVIDER_API: ProviderApi = "openai_chat"
 DEFAULT_CLIENT_PROTOCOL: ClientProtocol = "codex_responses"
-DEFAULT_REASONING_MODE: ReasoningMode = "passthrough"
+DEFAULT_REASONING_MODE: ReasoningMode = "auto"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 17681
 
@@ -136,7 +136,7 @@ def configure_provider(
         )
         default_client_protocol = "codex_responses"
         default_reasoning_mode = _prompt(
-            "Reasoning mode (passthrough | thinking | none)",
+            "Reasoning mode (auto | passthrough | thinking | none)",
             options.reasoning_mode or default_reasoning_mode,
             input_func,
         )

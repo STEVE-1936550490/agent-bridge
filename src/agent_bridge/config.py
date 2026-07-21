@@ -10,7 +10,7 @@ import yaml
 ProviderApi = Literal["openai_chat", "openai_responses", "anthropic_messages"]
 ClientProtocol = Literal["codex_responses"]
 Mode = Literal["codex"]
-ReasoningMode = Literal["passthrough", "thinking", "none"]
+ReasoningMode = Literal["auto", "passthrough", "thinking", "none"]
 
 DEFAULT_MODEL = "ZHIPU/GLM-5.1"
 DEFAULT_PORT = 17681
@@ -115,7 +115,7 @@ class ProviderConfig:
     model: str = DEFAULT_MODEL
     provider_api: ProviderApi = "openai_chat"
     client_protocol: ClientProtocol = "codex_responses"
-    reasoning_mode: ReasoningMode = "passthrough"
+    reasoning_mode: ReasoningMode = "auto"
     max_input_tokens: int = 0
 
     def __post_init__(self) -> None:
@@ -147,6 +147,23 @@ class LoggingConfig:
 
 
 @dataclass
+class ImageCompressionConfig:
+    """Inline image compression settings.
+
+    Codex sends images as ``data:image/...;base64,...`` data URLs.  Large
+    images can produce multi-megabyte request bodies that upstream gateways
+    reject with 401/413 errors.  When enabled, the proxy downscales and
+    re-encodes inline images before forwarding them upstream.
+    """
+
+    enabled: bool = True
+    # Maximum width/height in pixels; larger images are downscaled.
+    max_dim: int = 2048
+    # JPEG quality (1-100) for opaque images.  PNG is used for transparency.
+    quality: int = 85
+
+
+@dataclass
 class Config:
     """Main configuration."""
 
@@ -159,6 +176,7 @@ class Config:
     default_model: str = DEFAULT_MODEL
     token_warning_ratio: float = 0.85
     max_input_tokens: int = 0
+    image_compression: ImageCompressionConfig = field(default_factory=ImageCompressionConfig)
 
     def __post_init__(self) -> None:
         if self.upstream is None and self.providers:
@@ -193,6 +211,9 @@ class Config:
             default_model=data.get("default_model", DEFAULT_MODEL),
             token_warning_ratio=float(data.get("token_warning_ratio", 0.85)),
             max_input_tokens=int(data.get("max_input_tokens", 0)),
+            image_compression=ImageCompressionConfig(
+                **(data.get("image_compression") or {})
+            ),
         )
         if providers and data.get("active_provider"):
             config.apply_provider(data["active_provider"])

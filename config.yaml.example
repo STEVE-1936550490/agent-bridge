@@ -25,7 +25,7 @@ providers:
     model: "ZHIPU/GLM-5.2"
     provider_api: "openai_chat"         # openai_chat | openai_responses | anthropic_messages
     client_protocol: "codex_responses"
-    reasoning_mode: "passthrough"       # passthrough | thinking | none
+    reasoning_mode: "auto"             # auto | passthrough | thinking | none
     max_input_tokens: 130000            # 输入 token 上限
 
   moma_glm51:
@@ -35,6 +35,19 @@ providers:
     provider_api: "openai_chat"
     client_protocol: "codex_responses"
     reasoning_mode: "thinking"          # GLM 只支持 thinking 开/关
+    max_input_tokens: 130000
+
+  # ── Kimi K3（带深度思考的对话模型）──────────────────────────
+  # Kimi K3 通过 MOMA 访问，reasoning_mode 用 auto 即可。
+  # auto 模式不会向上游转发 reasoning_effort 字段（Kimi/MOMA 不认该字段），
+  # 只有 OpenAI 官方 API 才会收到 reasoning_effort。
+  moma_kimi_k3:
+    base_url: "https://moma.cmecloud.cn/v1"
+    api_key_env: "AGENT_BRIDGE_API_KEY"
+    model: "kimi/kimi-k3"
+    provider_api: "openai_chat"
+    client_protocol: "codex_responses"
+    reasoning_mode: "auto"
     max_input_tokens: 130000
 
   # ── 视觉模型（支持图像输入）──────────────────────────────────
@@ -72,6 +85,18 @@ upstream:
 
 token_warning_ratio: 0.85
 max_input_tokens: 130000
+
+# ──────────────────────────────────────────────────────────────────────
+# 内联图片压缩
+# ──────────────────────────────────────────────────────────────────────
+# Codex 发送图片时使用 data:image/...;base64,... 内联格式，大图会导致
+# 请求体过大，上游网关可能返回 401/413。启用后代理自动降采样并重新编码。
+# 需要 Pillow (pip install Pillow)，未安装时自动降级为不压缩。
+
+image_compression:
+  enabled: true
+  max_dim: 2048       # 最大宽/高像素，超过则等比缩小
+  quality: 85         # JPEG 质量 (1-100)，带透明度的图片仍用 PNG
 
 # ──────────────────────────────────────────────────────────────────────
 # 服务器
