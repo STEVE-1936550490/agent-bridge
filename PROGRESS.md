@@ -1,5 +1,7 @@
 # AgentBridge 阶段性过程计划
 
+> 下文是历史开发记录。Claude Code CLI 集成已在 `bab6a08` 移除。当前 Claude Desktop 通过独立的 Anthropic Messages 网关接入，启动和配置请以 [README](README.md) 为准。
+
 ## 最终目标
 
 把当前项目从单一 MOMA/Codex 代理升级为 AgentBridge：一个跨平台 agent gateway。

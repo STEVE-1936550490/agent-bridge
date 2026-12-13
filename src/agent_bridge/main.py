@@ -291,9 +291,16 @@ def _add_run_command(
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level CLI parser."""
     parser = argparse.ArgumentParser(
-        description="AgentBridge - local gateway for Codex model providers"
+        description="AgentBridge - Anthropic Messages gateway and Codex proxy"
     )
     subparsers = parser.add_subparsers(dest="command")
+
+    gateway = subparsers.add_parser(
+        "gateway", aliases=["gw"], help="Serve Anthropic Messages using OpenAI (no client launcher)"
+    )
+    gateway.add_argument("-c", "--config", help="Optional YAML file (defaults to automatic discovery)")
+    gateway.add_argument("--host", help="Gateway listen address (default 127.0.0.1)")
+    gateway.add_argument("--port", type=int, help="Gateway port (default 17682)")
 
     serve_parser = subparsers.add_parser("serve", help="Run the local proxy server")
     _add_server_args(serve_parser)
@@ -454,6 +461,22 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command in {"gateway", "gw"}:
+        from .gateway import run_gateway
+        from .gateway_config import load_gateway_config
+
+        try:
+            settings = load_gateway_config(args.config, host=args.host, port=args.port)
+        except ValueError as exc:
+            print(f"Gateway configuration error: {exc}", file=sys.stderr)
+            return 1
+        logging.basicConfig(level=logging.INFO)
+        try:
+            run_gateway(settings)
+        except OSError:
+            print("Cannot start gateway. Check the listen address and port.", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "serve":
         return _run_server_from_args(args)
     if args.command in {"start", "run"}:

@@ -1,16 +1,126 @@
 # AgentBridge
 
-AgentBridge 是本地 agent gateway，用一个 CLI 管理 Codex 到不同模型供应商的协议转换、启动和观测。
-
-> ⚠️ Claude Code 支持已移除。由于 Claude Code 存在用户信息泄露风险，AgentBridge 不再提供 Claude Code 客户端集成。仅保留 Codex 作为 agent 客户端。
-
-当前主稳定路径：
+AgentBridge 提供两个相互独立的本地服务。桌面版双击启动 Anthropic Messages 网关，原有 Codex 代理继续使用独立的端口和配置。
 
 ```text
-Codex /v1/responses -> AgentBridge -> OpenAI Chat Completions provider
+Claude Desktop  →  AgentBridge :17682 /v1/messages   →  OpenAI 或兼容 Chat Completions 的模型服务
+Codex           →  AgentBridge :17681 /v1/responses  →  OpenAI 兼容供应商
 ```
 
-GLM-5.x 属于 OpenAI Chat Completions 兼容 provider。AgentBridge 会处理 GLM streaming 中的 `reasoning_content` / `content` 分离，并输出 Codex 可用的 Responses stream。
+## 桌面版快速开始
+
+从 [GitHub Releases](https://github.com/STEVE-1936550490/agent-bridge/releases) 选择对应平台的 `AgentBridge-*.zip`，无需另装 Python。桌面预览版尚未签名或公证，系统可能提示或阻止打开。
+
+1. **解压并双击**。Apple 芯片 Mac 选 `macOS-arm64`，Intel Mac 选 `macOS-x86_64`，打开 `AgentBridge.app`。Windows x64 解压整个文件夹，双击 `AgentBridge.exe`，保留旁边的 `runtime` 文件夹。
+2. 在左侧选 **OpenAI** 或 **自定义**。OpenAI 使用官方地址。自定义可接入提供 OpenAI Chat Completions 兼容接口的服务，包括部分 DeepSeek、Qwen、GLM 和本地模型服务。先填服务商提供的 Base URL，再填该服务的 API Key。
+3. 若需要出站代理，填入 `http://<代理主机>:<端口>`。留空会读取代理环境变量。从 Finder 启动的应用通常不会继承终端启动文件里的变量。
+4. 点击 **获取模型** 或直接点模型框的下拉箭头，选择支持对话的模型。也可以手填完整模型 ID，跳过获取。点击 **启动网关**。
+5. 可选勾选「用系统凭据库记住设置和密钥，下次自动启动」。macOS 使用钥匙串，Windows 使用凭据管理器，仅保存最近使用的一套设置。此选项默认关闭，取消勾选会移除已保存的凭据。未保存时，重新打开会生成新的网关密钥，需要同步更新 Claude Desktop。
+
+![AgentBridge 自定义服务和模型选择窗口，使用模拟模型列表](docs/images/desktop.png)
+
+### 连接 Claude Desktop
+
+在支持第三方推理的 Claude Desktop 中打开 **Configure Third-Party Inference**，选择 **Gateway** 和 **Bearer** 认证。使用 AgentBridge 右侧的复制按钮填表。应用更改，如界面要求请重启 Claude Desktop。发一条简短消息，检查 AgentBridge 底部的请求状态、耗时和用量。
+
+| Claude Desktop 设置 | 值 |
+|---|---|
+| Gateway base URL | `http://127.0.0.1:17682`，末尾不加 `/v1` |
+| Gateway API key | 点击右侧「复制密钥」获得。左侧的服务商 API Key 不填入 Claude Desktop |
+| Model | 先试自动发现，若需手填则点击「复制别名」获得 `claude-sonnet-4-6`。实际推理使用左侧选定的模型 |
+
+窗口显示「运行中」表示本地端口已就绪。最小化可保持服务运行，关闭窗口会停止服务。更换服务、模型或代理时，先停止网关再重新启动。保持网关密钥不变即可沿用 Claude Desktop 的设置。
+
+找不到入口时，Mac 可尝试在菜单栏「帮助」中搜索上述英文名称。部分桌面版本或组织策略会限制第三方推理或模型 ID。该入口与 MCP 连接器和终端版 Claude Code 分开。AgentBridge 不会安装、启动 Claude Code CLI 或改写客户端配置。
+
+### 模型列表与自定义服务
+
+- 自定义地址填到 API 根路径，例如 `https://<服务商域名>/v1`，可按服务商文档使用其他路径。不要附加 `/models` 或 `/chat/completions`。仅本机回环地址允许 HTTP，其他地址要求 HTTPS。服务商会收到对应的 API Key、对话、图片和工具结果，请使用可信的地址。
+- 获取模型会用当前凭据和代理向上游发一次 `GET <Base URL>/models`，读取 `data[].id`，不会发送对话或逐个试用模型。结果只在窗口内缓存。再次下拉复用列表，点击「刷新列表」重查。更改地址、密钥或代理会清空列表。切换到自定义或修改服务地址时会清除原有密钥，OpenAI 环境变量不会自动用于自定义服务。
+- 列表只代表服务商返回的候选 ID。会过滤常见的嵌入、转录、图片等专用模型，但上游可能不标明支持哪些接口。没有列表权限、服务不提供此接口或找不到目标时，可直接手填模型 ID。仅支持原生 Anthropic Messages 或 OpenAI Responses 的上游无法使用此模式。工具调用、流式用量和图片还需要所选模型及服务商支持。
+- 网关自己的 `GET /v1/models` 只发布本地别名及选定模型的显示名。桌面版固定监听本机，直接使用窗口设置和进程环境变量，不自动读取当前目录的 YAML。
+
+## 服务器与高级配置
+
+已安装 Python 包的机器可直接运行 `agent-bridge gw`，等同于 `agent-bridge gateway`。不需要 Codex、图形界面或 YAML。启动前通过运行环境或密钥管理器注入两个不同的值。
+
+| 环境变量 | 用途 |
+|---|---|
+| `OPENAI_API_KEY` | 上游 OpenAI 凭据 |
+| `AGENT_BRIDGE_GATEWAY_KEY` | 客户端访问本地网关的高强度随机密钥 |
+| `OPENAI_MODEL` | 可选，未指定模型时默认为 `gpt-5` |
+| `HTTPS_PROXY` / `HTTP_PROXY` | 可选，支持小写名称和 `NO_PROXY` |
+
+命令行可通过 `agent-bridge gw -c /path/to/config.yaml` 指定文件。优先级为 `-c`、`AGENT_BRIDGE_CONFIG`、项目原有的配置发现路径。请只从可信目录启动。缺少配置文件或只有旧 Codex 配置时使用内置 OpenAI 设置。显式指定的文件必须存在。服务端可单独使用下列配置，也可把 `gateway` 和新 provider 合入现有文件，原 `active_provider` 和 `server` 保持不变。
+
+```yaml
+gateway:
+  host: "127.0.0.1"
+  port: 17682
+  api_key_env: AGENT_BRIDGE_GATEWAY_KEY
+  provider: openai_gpt
+  # 可选。指定时仅允许这些别名及其对应的真实模型 ID。
+  models:
+    claude-sonnet-4-6: gpt-5
+    claude-haiku-4-5: gpt-4.1-mini
+providers:
+  openai_gpt:
+    base_url: "https://api.openai.com/v1"
+    api_key_env: OPENAI_API_KEY
+    provider_api: openai_chat
+    model: gpt-5
+    proxy:
+      use_env: true
+      url: null
+```
+
+省略 `gateway.models` 时，默认把 `claude-sonnet-4-6` 映射到 provider 的 `model`，也接受这个模型 ID。服务器使用自定义服务时，将 `gateway.provider` 指向单独的 `openai_chat` 供应商，设置其 `base_url`、`api_key_env` 和 `model`。若该服务使用旧版输出上限字段，设置 `max_tokens_field: max_tokens`。共享同一文件的 Codex 服务仍按原来的 `active_provider` 或 `-p` 工作。
+
+### 出站代理与 SSH
+
+网关给每个上游请求显式传入 aiohttp 的 `proxy`，启动时解析一次。修改后重启生效。
+
+1. `proxy.url` 优先，填写 `http://<host>:<port>`。显式代理优先于 `NO_PROXY`。
+2. 否则 `use_env: true` 时遵循 `NO_PROXY`。HTTPS 目标优先使用 `HTTPS_PROXY`，缺失时回退到 `HTTP_PROXY`。HTTP 目标使用 `HTTP_PROXY`。
+3. 没有适用的代理时直接连接。`use_env: false` 且 `url: null` 可显式禁用代理。代理不可达时返回错误，禁止自动改走直连。HTTP 代理可通过 CONNECT 转发 HTTPS 请求，保留上游 TLS 验证。含认证信息的代理请使用环境变量。
+
+Linux 服务器使用 SSH 反向转发时，在有 HTTP 代理的电脑上建立通道。以下命令使用占位符，请替换后执行。
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:<服务器代理端口>:127.0.0.1:<本机HTTP代理端口> <用户>@<服务器>
+```
+
+服务器进程的 `HTTPS_PROXY` 指向 `http://127.0.0.1:<服务器代理端口>`。SSH 只转发端口，另一端需要已有的 HTTP 代理。若 Claude Desktop 和网关分处两台机器，可另用 `ssh -NT -L 17682:127.0.0.1:17682 <用户>@<服务器>` 将 Linux 网关接回桌面本机。两种隧道方向不同，均无需将网关暴露到公网。
+
+### Anthropic 网关接口
+
+除 `/health` 外均要求 `x-api-key` 或 `Authorization: Bearer …`。支持 `anthropic-version` 的 `2023-06-01` 和 `2026-10-21`，也可省略。请求体上限 32 MiB。
+
+| 接口 | 行为 |
+|---|---|
+| `POST /v1/messages` | 非流式 Message 或 Anthropic SSE，支持系统指令、完整历史、图片和客户端工具 |
+| `GET /v1/models` | Anthropic 格式的本地模型映射，支持 `limit`、`after_id`、`before_id` |
+| `POST /v1/messages/count_tokens` | 本地粗估，响应头 `X-Token-Count-Source: estimated`。按请求 UTF-8 字节数除以 4，每幅图另计 1000，不用于计费 |
+| `GET /logs` | 最近 100 条 API 请求的模型、耗时、状态和用量，不含消息正文 |
+| `GET /health` | 本地存活检查，不会调用 OpenAI |
+
+**转换范围**
+
+- 支持自定义函数工具、`tool_choice`、并行调用、`tool_use`、`tool_result` 和 `is_error`。网关只转换协议，工具由客户端执行。结果缺失或 ID 不匹配时返回 400。OpenAI 的 tool 消息只接受文本，因此工具结果中的图片会跟随所有工具结果，放入标有调用 ID 的 user 消息。
+- 图片支持 base64 和 HTTP(S) URL，需选择支持视觉的模型。网关直接转换为 `image_url`。Anthropic 托管工具、文档块、缓存控制和扩展思考没有等价映射。未支持的工具及内容块会报错，缓存和思考设置不会透传。
+- 官方 OpenAI 和服务器版默认将 `max_tokens` 映射为 `max_completion_tokens`，其中可能包含推理 Token。桌面自定义服务对以 `gpt-`、`o1`、`o3`、`o4` 开头的模型沿用该字段，其他模型用 `max_tokens`。对 GPT-5 和 o 系列推理模型，系统指令进入 developer 角色，省略采样参数并拒绝自定义停止序列。其他模型最多转发四个停止序列。OpenAI 通常不返回命中的序列，`stop` 按 `end_turn` 处理。
+- `length`、`tool_calls`、`content_filter` 分别映射为 `max_tokens`、`tool_use`、`refusal`。收到 `max_tokens` 时不应执行截断的工具调用。流式工具按索引独立拼接，先输出一个工具块，其余并行工具块按顺序结束。
+- 流式请求通过 `stream_options.include_usage` 获取最终用量，在 `message_delta` 更新累计值。缺失时日志标注 `unavailable`，回复中数字占位为 0。网关不会向回复注入 Token 告警。上游认证和连接错误返回脱敏的 502，限流返回 429，已经开始的流通过 SSE `error` 报错。
+
+### 构建桌面包
+
+开发者安装 Python 3.11+ 和近期版本的 uv 后，在仓库根目录执行 `python scripts/build_desktop.py`，或用 `--target macOS-arm64`、`--target macOS-x86_64`、`--target Windows-x64` 选择单个平台。产物在 `dist/`，包含对应的独立 Python、Tk、证书和系统凭据库适配器。构建脚本没有开发者签名或公证步骤，系统可能提示无法验证发布者。源码运行桌面窗口需 Python 含 Tk，安装 `pip install -e ".[desktop]"` 后可使用 `agent-bridge-desktop`。
+
+---
+
+## Codex 代理
+
+原有 Codex 代理支持 GLM 等 OpenAI Chat Completions 兼容 provider，会处理流中的 `reasoning_content` / `content` 分离并输出 Codex Responses stream。以下配置和端点均属于 Codex 服务，独立网关的认证和代理设置只作用于上面的网关端口。
 
 ## 命名
 
@@ -25,7 +135,7 @@ GLM-5.x 属于 OpenAI Chat Completions 兼容 provider。AgentBridge 会处理 G
 
 新安装和新脚本都应该使用 `agent-bridge` / `agent_bridge`。
 
-## 快速开始
+## Codex 快速开始
 
 ### 1. 安装项目
 
@@ -94,13 +204,7 @@ agent-bridge configure --config config.yaml --no-interactive \
 api_key_env: API_KEY
 ```
 
-如果要直接写 key，用：
-
-```yaml
-api_key: your-real-api-key
-```
-
-`config.yaml` 已被 `.gitignore` 忽略，不会提交到 Git。
+将实际凭据放在环境变量中。`config.yaml` 已被 `.gitignore` 忽略。
 
 ### 4. 日常启动
 
@@ -188,7 +292,7 @@ providers:
     reasoning_mode: "auto"
 
 server:
-  host: "0.0.0.0"
+  host: "127.0.0.1"
   port: 17681
 
 logging:
@@ -214,19 +318,11 @@ agent-bridge run -p moma_qwen_vl      # 视觉模型（可读图）
 | Codex | OpenAI Responses | 默认兼容，未做代理转换 | 如果上游完整支持 OpenAI Responses，Codex 通常可直接连接；AgentBridge 暂未实现 `codex_responses -> openai_responses`。 |
 | Codex | Anthropic Messages | 暂未实现 | 需要 `codex_responses -> anthropic_messages`。 |
 
-当前真正由 AgentBridge 实现的核心转换：
-
-```text
-codex_responses -> openai_chat
-anthropic -> openai_chat
-```
-
-## 端点
+## Codex 代理端点
 
 | 端点 | 说明 |
 |------|------|
 | `/v1/responses` | Codex Responses 兼容入口 |
-
 | `/v1/chat/completions` | OpenAI Chat Completions 兼容入口 |
 | `/v1/completions` | Legacy completions，自动转换到 chat |
 | `/v1/models` | 当前默认模型 |
@@ -251,7 +347,7 @@ Codex 和部分客户端通过 `reasoning: {"effort": "minimal"|"low"|"medium"|"
 | `thinking` | effort 映射成 `thinking: {"type": "enabled"/"disabled"}` | 智谱 GLM / MOMA（只支持开/关，不支持强度梯度） |
 | `none` | 不处理，不向上游发送任何 reasoning 字段 | 明确不需要调节的 provider |
 
-> **注意**：`reasoning_effort` 是 OpenAI o 系列模型专属字段。MOMA、Kimi、DeepSeek、
+> **注意**：部分 OpenAI 推理模型支持 `reasoning_effort`。MOMA、Kimi、DeepSeek、
 > Qwen 等第三方 OpenAI 兼容 provider 不认识该字段，发送后可能返回 400 错误。
 > 默认 `auto` 模式会自动检测上游是否为 OpenAI 官方 API，只有官方 API 才转发该字段，
 > 因此 Kimi/Kimi-K3 等模型应使用 `auto`（或 `none`）模式。
@@ -460,13 +556,7 @@ Model metadata for `ZHIPU/GLM-5.1` not found. Defaulting to fallback metadata.
 python -c "from agent_bridge.config import Config; c=Config.from_file('config.yaml'); p=c.get_provider(); print(c.active_provider, len(p.api_key or ''), p.base_url, p.model)"
 ```
 
-key 长度为 0 时，检查 `api_key` / `api_key_env`：
-
-```yaml
-api_key: your-real-key
-```
-
-或：
+key 长度为 0 时，检查 `api_key_env` 指向的环境变量名。
 
 ```yaml
 api_key_env: API_KEY

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "agent-bridge"
 version = "0.1.0"
-description = "AgentBridge gateway for Codex model providers"
+description = "AgentBridge Anthropic Messages gateway and Codex proxy"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -15,6 +15,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+desktop = [
+    "keyring>=25,<27; sys_platform == 'darwin' or sys_platform == 'win32'",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=0.21.0",
@@ -30,6 +33,12 @@ dev = [
 agent-bridge = "agent_bridge.main:main"
 moma-proxy = "agent_bridge.main:main"
 moma = "agent_bridge.codex_cli:main"
+
+[project.gui-scripts]
+agent-bridge-desktop = "agent_bridge.desktop:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_bridge", "src/moma_proxy"]
 
 [tool.black]
 line-length = 100

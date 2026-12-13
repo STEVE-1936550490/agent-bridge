@@ -2,6 +2,19 @@
 # Copy this file to config.yaml and fill in your values:
 #   cp config.yaml.example config.yaml
 
+# 独立 Anthropic Messages 网关。桌面版使用窗口设置，服务器版使用本节。
+# 客户端只持有 AGENT_BRIDGE_GATEWAY_KEY。上游凭据必须来自另一个环境变量。
+gateway:
+  host: "127.0.0.1"
+  port: 17682
+  api_key_env: "AGENT_BRIDGE_GATEWAY_KEY"
+  provider: "openai_gpt"
+  # 默认将 claude-sonnet-4-6 映射到下方 provider 的 model。
+  # 如需多个模型，可取消以下注释，按实际权限填写。
+  # models:
+  #   claude-sonnet-4-6: "gpt-5"
+  #   claude-haiku-4-5: "gpt-4.1-mini"
+
 # ──────────────────────────────────────────────────────────────────────
 # Provider 配置
 # ──────────────────────────────────────────────────────────────────────
@@ -17,6 +30,28 @@ active_provider: "moma_glm52"          # 默认启动的 provider
 default_model: "ZHIPU/GLM-5.2"
 
 providers:
+  # 自定义兼容服务示例。启用后将 gateway.provider 改为 custom_chat。
+  # 将 base_url 和 model 换成服务商提供的值。服务凭据只通过环境变量注入。
+  # custom_chat:
+  #   base_url: "https://provider.example/v1"
+  #   api_key_env: "CUSTOM_CHAT_API_KEY"
+  #   model: "vendor/model-id"
+  #   provider_api: "openai_chat"
+  #   max_tokens_field: "max_tokens"  # 也可使用默认的 max_completion_tokens
+  #   proxy:
+  #     use_env: true
+  #     url: null
+
+  # Gateway 使用独立的 provider，原 Codex 默认选择仍由 active_provider 决定。
+  openai_gpt:
+    base_url: "https://api.openai.com/v1"
+    api_key_env: "OPENAI_API_KEY"
+    model: "gpt-5"
+    provider_api: "openai_chat"
+    proxy:
+      use_env: true  # HTTPS_PROXY / HTTP_PROXY / NO_PROXY，仅网关使用
+      url: null      # 显式代理优先，可填写 "http://<代理主机>:<端口>"
+
   # ── 纯文本对话模型 ──────────────────────────────────────────
   # GLM-5.x 系列：擅长中文对话和推理，不支持图像输入。
   moma_glm52:
@@ -71,7 +106,7 @@ providers:
 #   export AGENT_BRIDGE_API_KEY="your-key"
 #
 # Provider 通过 api_key_env 引用环境变量名。
-# 也可以直接写 api_key（不推荐提交到 Git）。
+# 下方 upstream 仅用于旧版 Codex 兼容，不会作为网关的上游。
 
 upstream:
   base_url: "https://moma.cmecloud.cn/v1"
@@ -103,7 +138,7 @@ image_compression:
 # ──────────────────────────────────────────────────────────────────────
 
 server:
-  host: "0.0.0.0"
+  host: "127.0.0.1"
   port: 17681
 
 mode: "codex"

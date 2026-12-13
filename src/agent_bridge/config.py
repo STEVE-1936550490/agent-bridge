@@ -117,6 +117,9 @@ class ProviderConfig:
     client_protocol: ClientProtocol = "codex_responses"
     reasoning_mode: ReasoningMode = "auto"
     max_input_tokens: int = 0
+    # Consumed only by the independent gateway when both services share a YAML file.
+    proxy: dict[str, object] | None = field(default=None, repr=False)
+    max_tokens_field: str = "max_completion_tokens"
 
     def __post_init__(self) -> None:
         if self.api_key_env and not self.api_key:
@@ -191,7 +194,7 @@ class Config:
         if not path.exists():
             raise FileNotFoundError(f"Config file not found: {path}")
 
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
 
         providers = {
@@ -280,6 +283,7 @@ class Config:
             client_protocol=client_protocol or provider.client_protocol,
             reasoning_mode=reasoning_mode or provider.reasoning_mode,
             max_input_tokens=provider.max_input_tokens,
+            proxy=provider.proxy,
         )
         validate_protocol_pair(provider.client_protocol, provider.provider_api)
 

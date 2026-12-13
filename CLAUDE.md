@@ -4,11 +4,11 @@ This file gives repository-specific guidance.
 
 ## Project
 
-AgentBridge is a local agent gateway for Codex. The public CLI is
+AgentBridge has an independent Anthropic Messages gateway and a Codex proxy. The public CLI is
 `agent-bridge`; the Python package is `agent_bridge`.
 
 > Claude Code client support has been **removed** due to user-data-leak
-> concerns. Only Codex is supported as an agent client.
+> concerns. The gateway serves Claude Desktop over HTTP and does not launch a client.
 
 Legacy compatibility remains for migration only:
 
@@ -20,6 +20,8 @@ Prefer new names in all new code, tests, and docs.
 
 ## Current Stable Paths
 
+- Desktop GUI or `agent-bridge gw` on 127.0.0.1:17682 serves Anthropic Messages
+  through OpenAI Chat Completions with independent authentication.
 - Codex client protocol (Responses stream) -> OpenAI Chat Completions provider
   protocol
 
@@ -36,7 +38,7 @@ profile before launching the client.
 ## Token Usage Warning
 
 Config supports `max_input_tokens` (provider-level or global) and
-`token_warning_ratio` (default 0.8). When the upstream reports input tokens,
+`token_warning_ratio` (default 0.85). When the upstream reports input tokens,
 the proxy evaluates whether they approach or exceed the limit and sets a
 `token_warning` field (`ok`, `approaching`, `exceeded`, `disabled`) on the
 request log and dashboard.

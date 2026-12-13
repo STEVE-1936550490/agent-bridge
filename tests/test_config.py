@@ -248,24 +248,21 @@ def test_resolve_config_path_finds_cwd_file(tmp_path: Path, monkeypatch: pytest.
     assert result == config_file
 
 
-def test_resolve_config_path_falls_back_to_package_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resolve_config_path_falls_back_to_package_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """When config is not in CWD, walk upward from the package directory."""
-    from agent_bridge.config import resolve_config_path
+    from agent_bridge import config
 
-    # The actual package directory (editable install) has config.yaml in an
-    # ancestor directory (the project root).
-    empty_dir = Path("/tmp/agent_bridge_test_empty_cwd")
-    empty_dir.mkdir(exist_ok=True)
-    monkeypatch.chdir(empty_dir)
-
-    result = resolve_config_path("config.yaml")
-    # Should resolve to the project root's config.yaml by walking up from
-    # the package source directory.
+    project = tmp_path / "project"
+    package = project / "src" / "agent_bridge"
+    package.mkdir(parents=True)
+    (project / "config.yaml").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(config, "__file__", str(package / "config.py"))
+    monkeypatch.chdir(tmp_path)
+    result = config.resolve_config_path("config.yaml")
     assert result.exists()
-    assert result.name == "config.yaml"
-    # Cleanup
-    import shutil
-    shutil.rmtree(empty_dir, ignore_errors=True)
+    assert result == project / "config.yaml"
 
 
 def test_resolve_config_path_finds_xdg_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
