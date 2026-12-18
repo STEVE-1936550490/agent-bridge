@@ -44,6 +44,7 @@ from .observability import APP_REQUEST_LOGS
 from .providers.openai_chat import ModelListError, fetch_models
 
 VAULT_ID = ("AgentBridge", "desktop-gateway")
+PROVIDER_VAULT_ID = ("AgentBridge", "desktop-provider")
 
 
 class Vault(Protocol):
@@ -128,11 +129,16 @@ def _load_models(config: GatewayConfig, results: queue.SimpleQueue[tuple[str, ..
 
 
 class GatewayWindow:
-    def __init__(self, root: tk.Tk, *, vault: Vault | None, port: int = 17682):
+    def __init__(
+        self, root: tk.Tk, *, vault: Vault | None, port: int = 17682, prefill_only: bool = False
+    ):
         self.root = root
         self.port = port
         self.address = f"http://127.0.0.1:{port}"
         self.vault = vault
+        # A launcher that owns the loopback key can opt into provider-only autofill.
+        self._prefill_only = prefill_only
+        self._vault_id = PROVIDER_VAULT_ID if prefill_only else VAULT_ID
         self.running = False
         self.closing = False
         self.service: GatewayService | None = None
@@ -144,7 +150,7 @@ class GatewayWindow:
         stored = {}
         if vault is not None:
             try:
-                stored = json.loads(vault.get_password(*VAULT_ID) or "{}")
+                stored = json.loads(vault.get_password(*self._vault_id) or "{}")
                 if not isinstance(stored, dict) or not all(
                     isinstance(v, str) for v in stored.values()
                 ):
@@ -177,7 +183,7 @@ class GatewayWindow:
         self.base_url.trace_add("write", self._endpoint_changed)
         self.openai_key.trace_add("write", self._invalidate_models)
         self.proxy.trace_add("write", self._invalidate_models)
-        if self.openai_key.get():
+        if self.openai_key.get() and not prefill_only:
             self.toggle()
 
     def _build(self) -> None:
@@ -270,7 +276,11 @@ class GatewayWindow:
         if self.vault is not None:
             self.save = ttk.Checkbutton(
                 parent,
-                text="用系统凭据库记住设置和密钥，下次自动启动",
+                text=(
+                    "记住 API Key，下次自动填入"
+                    if self._prefill_only
+                    else "用系统凭据库记住设置和密钥，下次自动启动"
+                ),
                 variable=self.remember,
                 command=self._remember_changed,
             )
@@ -386,6 +396,9 @@ class GatewayWindow:
         # Never send the previous provider's credential to a newly edited URL.
         self.openai_key.set("")
         self.model.set("")
+        if self._prefill_only:
+            self.remember.set(False)
+            self.has_saved = False
 
     def _invalidate_models(self, *_args: str) -> None:
         self._cancel_lookup()
@@ -476,33 +489,41 @@ class GatewayWindow:
             self.forget()
         elif self.running:
             self._save()
+        elif self._prefill_only:
+            if not self.openai_key.get().strip():
+                self.status.set("填写 API Key 后，启动网关时会记住密钥")
+            elif self._configuration(discovery=True) is not None:
+                self._save()
+            else:
+                self.remember.set(False)
 
     def _save(self) -> None:
         if not self.remember.get() or self.vault is None:
             return
-        value = json.dumps(
-            {
-                "provider": "custom" if self.custom else "openai",
-                "base_url": self.base_url.get().strip(),
-                "api_key" if self.custom else "openai": self.openai_key.get().strip(),
-                "gateway": self.gateway_key.get(),
-                "model": self.model.get().strip(),
-                "proxy": self.proxy.get().strip(),
-            }
-        )
+        record = {
+            "provider": "custom" if self.custom else "openai",
+            "base_url": self.base_url.get().strip(),
+            "api_key" if self.custom else "openai": self.openai_key.get().strip(),
+            "model": self.model.get().strip(),
+        }
+        if not self._prefill_only:
+            record.update(gateway=self.gateway_key.get(), proxy=self.proxy.get().strip())
+        value = json.dumps(record)
         try:
-            if self.vault.get_password(*VAULT_ID) != value:
-                self.vault.set_password(*VAULT_ID, value)
+            if self.vault.get_password(*self._vault_id) != value:
+                self.vault.set_password(*self._vault_id, value)
             self.has_saved = True
+            if not self.running:
+                self.status.set("已记住当前服务的 API Key，下次打开自动填入")
         except Exception:
             self.remember.set(False)
-            self.status.set("网关运行中，系统凭据保存失败")
+            self.status.set("系统凭据保存失败，请检查凭据库权限")
 
     def forget(self) -> None:
         self.remember.set(False)
         if self.has_saved and self.vault is not None:
             try:
-                self.vault.delete_password(*VAULT_ID)
+                self.vault.delete_password(*self._vault_id)
                 self.has_saved = False
                 self.status.set("已从系统凭据库移除，本次运行不受影响")
             except Exception:
@@ -618,9 +639,9 @@ class GatewayWindow:
             self.toggle()
 
 
-def main() -> None:
+def main(*, prefill_only: bool = False) -> None:
     root = tk.Tk(className="AgentBridge")
-    GatewayWindow(root, vault=native_vault())
+    GatewayWindow(root, vault=native_vault(), prefill_only=prefill_only)
     root.mainloop()
 
 

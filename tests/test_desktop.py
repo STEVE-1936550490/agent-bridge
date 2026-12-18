@@ -113,6 +113,52 @@ class MemoryVault:
         self.password = None
 
 
+@pytest.mark.parametrize("custom", [False, True])
+def test_remember_api_key_only_after_opt_in(root, tmp_path, monkeypatch, custom):
+    from agent_bridge.desktop import VAULT_ID, GatewayWindow
+
+    root.withdraw()
+    monkeypatch.chdir(tmp_path)
+    gateway_key = secrets.token_hex()
+    monkeypatch.setenv("AGENT_BRIDGE_GATEWAY_KEY", gateway_key)
+    vault = MemoryVault()
+    first = GatewayWindow(root, vault=vault, prefill_only=True)
+    if custom:
+        first.custom_button.invoke()
+        first.base_url.set("https://provider.example/v1")
+    key = secrets.token_hex()
+    first.openai_key.set(key)
+    first.model.set("model-1")
+    first.proxy.set("http://127.0.0.1:8080")
+    first._save()
+    assert not first.remember.get() and vault.password is None
+    assert first._vault_id != VAULT_ID
+    first.save.invoke()
+    saved = json.loads(vault.password)
+    assert saved["api_key" if custom else "openai"] == key
+    assert "gateway" not in saved and "proxy" not in saved
+    assert gateway_key not in vault.password and not list(tmp_path.iterdir())
+    for child in root.winfo_children():
+        child.destroy()
+
+    second = GatewayWindow(root, vault=vault, prefill_only=True)
+    assert second.service is None and second.remember.get()
+    assert second.custom == custom and second.base_url.get() == first.base_url.get()
+    assert second.openai_key.get() == key and second.gateway_key.get() == gateway_key
+    second.save.invoke()
+    assert vault.password is None and second.openai_key.get() == key
+    second.save.invoke()
+    previous = vault.password
+    if custom:
+        second.base_url.set("https://other.example/v1")
+    else:
+        second.custom_button.invoke()
+    assert not second.openai_key.get() and not second.remember.get()
+    second.openai_key.set(secrets.token_hex())
+    second._save()
+    assert vault.password == previous
+
+
 def test_opt_in_vault_can_restart_automatically_and_forget(root, unused_tcp_port, monkeypatch):
     from agent_bridge.desktop import GatewayWindow
 
