@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
 from typing import Any
 
@@ -90,17 +91,18 @@ def card(parent: tk.Frame, column: int) -> tk.Frame:
     return inside
 
 
-def heading(panel: tk.Frame) -> tk.Label:
+def configure_icons(root: tk.Tk) -> tk.PhotoImage:
+    """Tk copies the app icon, but the header image must live as long as the window."""
+    assets = Path(__file__).with_name("assets")
+    root.iconphoto(True, tk.PhotoImage(master=root, file=str(assets / "app.png")))
+    return tk.PhotoImage(master=root, file=str(assets / "header.png"))
+
+
+def heading(panel: tk.Frame, icon: tk.PhotoImage) -> tk.Label:
     header = tk.Frame(panel, bg=PAPER)
     header.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 18))
-    logo = tk.Canvas(header, width=42, height=42, bg=PAPER, highlightthickness=0)
+    logo = tk.Label(header, image=icon, bg=PAPER, bd=0, highlightthickness=0, padx=0, pady=0)
     logo.pack(side="left", padx=(0, 12))
-    _rounded(logo, 42, 42, 12, TEAL)
-    logo.create_arc(8, 10, 33, 36, start=0, extent=180, style="arc", width=2, outline=WHITE)
-    for x, top in ((14, 13), (21, 11), (28, 13)):
-        logo.create_line(x, top, x, 24, fill=WHITE, width=2)
-    logo.create_line(6, 24, 36, 24, fill=WHITE, width=3)
-    logo.create_line(12, 30, 30, 30, fill="#88dfc7", width=2)
     label(header, "AgentBridge", 25, bold=True).pack(side="left")
     tk.Frame(header, width=1, height=18, bg="#c1d0d6").pack(side="left", padx=14)
     label(header, "本地模型网关", 14, MUTED).pack(side="left")

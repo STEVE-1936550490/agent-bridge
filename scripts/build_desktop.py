@@ -97,6 +97,11 @@ def build(target: str, temp: Path) -> None:
 
     destination = ROOT / "dist" / f"AgentBridge-{target}.zip"
     destination.parent.mkdir(exist_ok=True)
+    write_archive(target, python, wheels, destination)
+    print(destination)
+
+
+def write_archive(target: str, python: Path, wheels: Path, destination: Path) -> None:
     with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as z:
         if target.startswith("macOS"):
             root = "AgentBridge.app/Contents/"
@@ -111,6 +116,7 @@ def build(target: str, temp: Path) -> None:
                     {
                         "CFBundleExecutable": "AgentBridge",
                         "CFBundleName": "AgentBridge",
+                        "CFBundleIconFile": "AgentBridge.icns",
                         "CFBundleIdentifier": "local.agentbridge.desktop",
                         "CFBundlePackageType": "APPL",
                         "CFBundleVersion": version,
@@ -120,6 +126,7 @@ def build(target: str, temp: Path) -> None:
                     }
                 ),
             )
+            z.write(ROOT / "scripts/AgentBridge.icns", root + "Resources/AgentBridge.icns")
             entry = zipfile.ZipInfo(root + "MacOS/AgentBridge")
             entry.create_system = 3
             entry.external_attr = 0o100755 << 16
@@ -134,9 +141,9 @@ def build(target: str, temp: Path) -> None:
             )
         add_tree(z, python, prefix)
         add_tree(z, wheels, site)
-        for file in (ROOT / "src/agent_bridge").rglob("*.py"):
+        package = ROOT / "src/agent_bridge"
+        for file in (*package.rglob("*.py"), *package.glob("assets/*.png")):
             z.write(file, site + file.relative_to(ROOT / "src").as_posix())
-    print(destination)
 
 
 if __name__ == "__main__":

@@ -41,6 +41,26 @@ def wait(root, condition):
         time.sleep(0.01)
 
 
+def test_desktop_loads_both_icons_outside_the_project(root, tmp_path, monkeypatch):
+    from agent_bridge.desktop import GatewayWindow
+
+    root.withdraw()
+    monkeypatch.chdir(tmp_path)
+    icons = []
+    iconphoto = root.iconphoto
+
+    def set_icon(default, image):
+        icons.append((default, image.width(), image.height()))
+        iconphoto(default, image)
+
+    monkeypatch.setattr(root, "iconphoto", set_icon)
+    window = GatewayWindow(root, vault=None)
+    assert icons == [(True, 512, 512)]
+    logo = window._header_icon
+    assert (logo.width(), logo.height()) == (42, 42)
+    assert root.tk.call("image", "inuse", str(logo))
+
+
 def test_double_click_start_stop_and_restart_without_configuration(
     root, unused_tcp_port, tmp_path, monkeypatch
 ):

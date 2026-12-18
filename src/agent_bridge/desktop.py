@@ -26,6 +26,7 @@ from .desktop_ui import (
     WHITE,
     ModelPopup,
     card,
+    configure_icons,
     configure_styles,
     heading,
     label,
@@ -186,12 +187,13 @@ class GatewayWindow:
         root.protocol("WM_DELETE_WINDOW", self.close)
         if sys.platform == "darwin":
             root.createcommand("tk::mac::Quit", self.close)
+        self._header_icon = configure_icons(root)
         configure_styles(root)
         root.configure(bg=PAPER)
         panel = tk.Frame(root, bg=PAPER, padx=26, pady=20)
         panel.pack(fill="both", expand=True)
         panel.columnconfigure((0, 1), weight=1, uniform="cards", minsize=426)
-        self.badge = heading(panel)
+        self.badge = heading(panel, self._header_icon)
         self._settings(card(panel, 0))
         self._connection_steps(card(panel, 1))
         footer = tk.Frame(panel, bg=PAPER)
