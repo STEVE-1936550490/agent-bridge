@@ -6,6 +6,7 @@ __pycache__/
 # Distribution / packaging
 dist/
 build/
+*.app/
 *.egg-info/
 *.egg
 
@@ -30,10 +31,26 @@ htmlcov/
 # Type checking
 .mypy_cache/
 
-# Local config (contains real API keys!)
+# Local configuration and provider credentials
 config.yaml
+config.yml
 config_old.yaml
 *.local.yaml
+*.local.yml
+.env
+.env.*
+!.env.example
+.envrc
+credentials.json
+secrets.json
+secrets.yaml
+secrets.yml
+*.key
+*.pem
+*.p12
+*.pfx
+*.keychain
+*.keychain-db
 
 # Claude Code local settings (may contain API keys)
 .claude/
