@@ -33,6 +33,15 @@ class GatewayConfig:
     max_input_tokens: int = 0
     token_warning_ratio: float = 0.85
     max_tokens_field: str = "max_completion_tokens"
+    provider_api: str = "auto"
+
+    def api_for(self, model: str) -> str:
+        """Resolve after alias lookup so a single gateway can serve mixed models."""
+        if self.provider_api != "auto":
+            return self.provider_api
+        if self.base_url == OPENAI_BASE_URL and re.match(r"^gpt-6(?:[.-]|$)", model):
+            return "openai_responses"
+        return "openai_chat"
 
 
 def _mapping(value: object) -> dict[str, Any]:
@@ -127,8 +136,9 @@ def gateway_from_mapping(
     if "provider" in gateway and name not in providers:
         raise ValueError("Unknown gateway provider")
     provider = _mapping(providers.get(name, {})) if "gateway" in data else {}
-    if provider.get("provider_api", "openai_chat") != "openai_chat":
-        raise ValueError("Gateway requires an openai_chat provider")
+    provider_api = provider.get("provider_api", "auto")
+    if provider_api not in ("auto", "openai_chat", "openai_responses"):
+        raise ValueError("Gateway requires auto, openai_chat or openai_responses")
     if "api_key" in provider or "api_key" in gateway:
         raise ValueError("Gateway credentials must use api_key_env")
 
@@ -176,4 +186,5 @@ def gateway_from_mapping(
         max_input_tokens=limit,
         token_warning_ratio=ratio,
         max_tokens_field=max_tokens_field,
+        provider_api=provider_api,
     )

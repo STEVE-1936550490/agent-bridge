@@ -122,7 +122,10 @@ def _tool_result(
     _check(isinstance(block.get("is_error", False), bool), "Invalid tool_result is_error")
     parts = []
     for item in _blocks(block.get("content", "")):
-        if item.get("type") == "image":
+        if item.get("type") == "tool_reference":
+            # ToolSearch returns references, not executable function calls.
+            parts.append("Available tool: " + _name(item.get("tool_name")))
+        elif item.get("type") == "image":
             # OpenAI tool messages are text-only. Follow the whole tool group with
             # one user message containing any images, labelled by originating call.
             parts.append("[image follows]")
@@ -210,7 +213,7 @@ def to_chat_request(
     counting: bool = False,
     max_tokens_field: str = "max_completion_tokens",
 ) -> dict[str, Any]:
-    reasoning = model.startswith(("gpt-5", "o1", "o3", "o4"))
+    reasoning = model.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
     chat: dict[str, Any] = {
         "model": model,
         "messages": _conversation(body, "developer" if reasoning else "system"),

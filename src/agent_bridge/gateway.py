@@ -92,7 +92,7 @@ async def gateway_middleware(
                 provider=config.provider,
                 model=request.get(REQ_MODEL, ""),
                 client_protocol="anthropic_messages",
-                provider_protocol="openai_chat",
+                provider_protocol=config.api_for(request.get(REQ_MODEL, "")),
                 stream_state=request.get(REQ_STREAM_STATE, "error" if error else "complete"),
                 error=error.kind if error else None,
                 token_usage=usage,

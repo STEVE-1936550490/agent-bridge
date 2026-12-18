@@ -7,6 +7,7 @@ from typing import Any
 import aiohttp
 from aiohttp import web
 
+from ..gateway_config import OPENAI_BASE_URL
 from ..gateway_errors import GatewayError
 from ..observability import (
     APP_CONFIG,
@@ -16,9 +17,10 @@ from ..observability import (
     REQ_TOKEN_USAGE,
     TokenUsage,
 )
-from ..providers.openai_chat import SESSION, chat_completion
+from ..providers.openai_chat import SESSION, model_request
 from ..transformers.anthropic import invalid_response, load_json, to_chat_request, to_message
 from ..transformers.anthropic_stream import AnthropicStream
+from ..transformers.gateway_responses import as_completion, to_responses_request
 
 
 async def _read(request: web.Request, *, counting: bool = False) -> tuple[str, dict[str, Any]]:
@@ -40,9 +42,25 @@ async def _read(request: web.Request, *, counting: bool = False) -> tuple[str, d
     else:
         raise GatewayError("Unknown model", 404, "not_found_error")
     request[REQ_MODEL] = model
-    return alias, to_chat_request(
-        body, model, counting=counting, max_tokens_field=config.max_tokens_field
+    responses = config.api_for(model) == "openai_responses"
+    chat = to_chat_request(
+        body,
+        model,
+        counting=counting,
+        max_tokens_field="max_completion_tokens" if responses else config.max_tokens_field,
     )
+    if responses and not counting:
+        return alias, to_responses_request(chat)
+    if (
+        config.base_url == OPENAI_BASE_URL
+        and model.startswith(("gpt-5", "gpt-6"))
+        and chat.get("max_completion_tokens") == 1
+        and not chat.get("stream")
+        and not chat.get("tools")
+    ):
+        # The one-token availability probe is below OpenAI's accepted budget.
+        chat["max_completion_tokens"] = 16
+    return alias, chat
 
 
 async def count_tokens(request: web.Request) -> web.Response:
@@ -65,7 +83,7 @@ async def count_tokens(request: web.Request) -> web.Response:
 
 
 async def _stream(
-    request: web.Request, upstream: aiohttp.ClientResponse, alias: str
+    request: web.Request, upstream: aiohttp.ClientResponse, alias: str, *, responses: bool
 ) -> web.StreamResponse:
     if upstream.content_type != "text/event-stream":
         raise invalid_response()
@@ -86,7 +104,7 @@ async def _stream(
         await response.write(f"event: {item['type']}\ndata: {json.dumps(item)}\n\n".encode())
 
     try:
-        async for item in stream.events(upstream.content):
+        async for item in stream.events(upstream.content, responses=responses):
             await send(item)
         request[REQ_STREAM_STATE] = "complete"
     except ConnectionResetError:
@@ -112,15 +130,19 @@ async def _stream(
 
 async def messages(request: web.Request) -> web.StreamResponse:
     alias, payload = await _read(request)
-    async with chat_completion(request.app[SESSION], request.app[APP_CONFIG], payload) as response:
+    config = request.app[APP_CONFIG]
+    responses = config.api_for(payload["model"]) == "openai_responses"
+    async with model_request(request.app[SESSION], config, payload) as response:
         if payload["stream"]:
-            return await _stream(request, response, alias)
+            return await _stream(request, response, alias, responses=responses)
         try:
             data = await response.json(content_type=None, loads=load_json)
         except (ValueError, LookupError, RecursionError):
             raise invalid_response() from None
         if not isinstance(data, dict):
             raise invalid_response()
+        if responses:
+            data = as_completion(data)
         usage = TokenUsage.from_usage_dict(data.get("usage"))
         request[REQ_TOKEN_USAGE] = usage
         return web.json_response(to_message(data, alias, usage))

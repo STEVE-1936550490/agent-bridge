@@ -47,7 +47,9 @@ providers:
     base_url: "https://api.openai.com/v1"
     api_key_env: "OPENAI_API_KEY"
     model: "gpt-5"
-    provider_api: "openai_chat"
+    # 网关省略 provider_api 时，OpenAI 官方 GPT-6 系列（如 gpt-6.3-astra）
+    # 使用 Responses，其余使用 Chat Completions。需要固定时取消下一行注释。
+    # provider_api: "openai_responses"  # 或 "openai_chat"
     proxy:
       use_env: true  # HTTPS_PROXY / HTTP_PROXY / NO_PROXY，仅网关使用
       url: null      # 显式代理优先，可填写 "http://<代理主机>:<端口>"

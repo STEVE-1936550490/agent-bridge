@@ -3,7 +3,7 @@
 AgentBridge 提供两个相互独立的本地服务。桌面版双击启动 Anthropic Messages 网关，原有 Codex 代理继续使用独立的端口和配置。
 
 ```text
-Claude Desktop  →  AgentBridge :17682 /v1/messages   →  OpenAI 或兼容 Chat Completions 的模型服务
+Claude Desktop  →  AgentBridge :17682 /v1/messages   →  OpenAI Responses / Chat Completions
 Codex           →  AgentBridge :17681 /v1/responses  →  OpenAI 兼容供应商
 ```
 
@@ -14,7 +14,7 @@ Codex           →  AgentBridge :17681 /v1/responses  →  OpenAI 兼容供应�
 1. **解压并双击**。Apple 芯片 Mac 选 `macOS-arm64`，Intel Mac 选 `macOS-x86_64`，打开 `AgentBridge.app`。Windows x64 解压整个文件夹，双击 `AgentBridge.exe`，保留旁边的 `runtime` 文件夹。
 2. 在左侧选 **OpenAI** 或 **自定义**。OpenAI 使用官方地址。自定义可接入提供 OpenAI Chat Completions 兼容接口的服务，包括部分 DeepSeek、Qwen、GLM 和本地模型服务。先填服务商提供的 Base URL，再填该服务的 API Key。
 3. 若需要出站代理，填入 `http://<代理主机>:<端口>`。留空会读取代理环境变量。从 Finder 启动的应用通常不会继承终端启动文件里的变量。
-4. 点击 **获取模型** 或直接点模型框的下拉箭头，选择支持对话的模型。也可以手填完整模型 ID，跳过获取。点击 **启动网关**。
+4. 点击 **获取模型** 或模型框的下拉箭头。可拖动列表右侧的滑块、滚动，或用方向键选择并按回车确认。按 Esc 取消。也可以手填完整模型 ID。选择 **OpenAI** 并填入 `gpt-6.3-astra` 后点击 **启动网关**，窗口左下角应显示 `Responses`。
 5. 可选勾选「用系统凭据库记住设置和密钥，下次自动启动」。macOS 使用钥匙串，Windows 使用凭据管理器，仅保存最近使用的一套设置。此选项默认关闭，取消勾选会移除已保存的凭据。未保存时，重新打开会生成新的网关密钥，需要同步更新 Claude Desktop。
 
 ![AgentBridge 自定义服务和模型选择窗口，使用模拟模型列表](docs/images/desktop.png)
@@ -33,11 +33,24 @@ Codex           →  AgentBridge :17681 /v1/responses  →  OpenAI 兼容供应�
 
 找不到入口时，Mac 可尝试在菜单栏「帮助」中搜索上述英文名称。部分桌面版本或组织策略会限制第三方推理或模型 ID。该入口与 MCP 连接器和终端版 Claude Code 分开。AgentBridge 不会安装、启动 Claude Code CLI 或改写客户端配置。
 
+### GPT-6 Astra 与上游接口
+
+[OpenAI 的模型兼容性说明](https://developers.openai.com/api/docs/guides/deployment-checklist)要求 GPT-6.3 Astra 通过 Responses API 调用函数工具。网关按实际模型 ID 选路，无需修改客户端的地址或更换网关密钥。更改型号前先停止网关，改好再启动。
+
+| 使用方式 | 上游请求 |
+|---|---|
+| 桌面版 OpenAI，GPT-6 系列（含 Astra） | `POST /v1/responses` |
+| 桌面版 OpenAI，GPT-5.4 等其他型号 | `POST /v1/chat/completions` |
+| 桌面版自定义服务 | 继续使用 Chat Completions |
+| 服务器配置 | 省略 `provider_api` 时按上表自动选择，也可显式指定 `openai_responses` 或 `openai_chat` |
+
+Responses 请求使用 `store: false`，由客户端随每轮请求提供历史记录。网关不会自动切换服务商、重复提交失败请求或在服务器端关联先前的响应。需要调用工具时，客户端负责执行工具并传回结果。客户端读到的本地记忆会随上下文发送给所选服务商。模型是否写入、修改或使用记忆，取决于客户端设置和模型行为。
+
 ### 模型列表与自定义服务
 
-- 自定义地址填到 API 根路径，例如 `https://<服务商域名>/v1`，可按服务商文档使用其他路径。不要附加 `/models` 或 `/chat/completions`。仅本机回环地址允许 HTTP，其他地址要求 HTTPS。服务商会收到对应的 API Key、对话、图片和工具结果，请使用可信的地址。
+- 自定义地址填到 API 根路径，例如 `https://<服务商域名>/v1`，可按服务商文档使用其他路径。不要附加 `/models`、`/chat/completions` 或 `/responses`。仅本机回环地址允许 HTTP，其他地址要求 HTTPS。服务商会收到对应的 API Key、对话、图片和工具结果，请使用可信的地址。
 - 获取模型会用当前凭据和代理向上游发一次 `GET <Base URL>/models`，读取 `data[].id`，不会发送对话或逐个试用模型。结果只在窗口内缓存。再次下拉复用列表，点击「刷新列表」重查。更改地址、密钥或代理会清空列表。切换到自定义或修改服务地址时会清除原有密钥，OpenAI 环境变量不会自动用于自定义服务。
-- 列表只代表服务商返回的候选 ID。会过滤常见的嵌入、转录、图片等专用模型，但上游可能不标明支持哪些接口。没有列表权限、服务不提供此接口或找不到目标时，可直接手填模型 ID。仅支持原生 Anthropic Messages 或 OpenAI Responses 的上游无法使用此模式。工具调用、流式用量和图片还需要所选模型及服务商支持。
+- 列表只代表服务商返回的候选 ID。会过滤常见的嵌入、转录、图片等专用模型，但上游可能不标明支持哪些接口。没有列表权限、服务不提供此接口或找不到目标时，可直接手填模型 ID。仅支持原生 Anthropic Messages 的上游无法使用此模式。工具调用、流式用量和图片还需要所选模型及服务商支持。
 - 网关自己的 `GET /v1/models` 只发布本地别名及选定模型的显示名。桌面版固定监听本机，直接使用窗口设置和进程环境变量，不自动读取当前目录的 YAML。
 
 ## 服务器与高级配置
@@ -61,20 +74,21 @@ gateway:
   provider: openai_gpt
   # 可选。指定时仅允许这些别名及其对应的真实模型 ID。
   models:
-    claude-sonnet-4-6: gpt-5
+    claude-sonnet-4-6: gpt-6.3-astra
     claude-haiku-4-5: gpt-4.1-mini
 providers:
   openai_gpt:
     base_url: "https://api.openai.com/v1"
     api_key_env: OPENAI_API_KEY
-    provider_api: openai_chat
-    model: gpt-5
+    # 省略时按模型选择接口。固定使用 Responses 时可取消下一行的注释。
+    # provider_api: openai_responses
+    model: gpt-6.3-astra
     proxy:
       use_env: true
       url: null
 ```
 
-省略 `gateway.models` 时，默认把 `claude-sonnet-4-6` 映射到 provider 的 `model`，也接受这个模型 ID。服务器使用自定义服务时，将 `gateway.provider` 指向单独的 `openai_chat` 供应商，设置其 `base_url`、`api_key_env` 和 `model`。若该服务使用旧版输出上限字段，设置 `max_tokens_field: max_tokens`。共享同一文件的 Codex 服务仍按原来的 `active_provider` 或 `-p` 工作。
+省略 `gateway.models` 时，默认把 `claude-sonnet-4-6` 映射到 provider 的 `model`，也接受这个模型 ID。服务器使用自定义服务时，将 `gateway.provider` 指向单独的供应商，按需选择 `openai_chat` 或 `openai_responses`，设置其 `base_url`、`api_key_env` 和 `model`。若 Chat Completions 服务使用旧版输出上限字段，设置 `max_tokens_field: max_tokens`。共享同一文件的 Codex 服务仍按原来的 `active_provider` 或 `-p` 工作。
 
 ### 出站代理与 SSH
 
@@ -101,16 +115,18 @@ ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:<服务器代理端口>:127.0.0
 | `POST /v1/messages` | 非流式 Message 或 Anthropic SSE，支持系统指令、完整历史、图片和客户端工具 |
 | `GET /v1/models` | Anthropic 格式的本地模型映射，支持 `limit`、`after_id`、`before_id` |
 | `POST /v1/messages/count_tokens` | 本地粗估，响应头 `X-Token-Count-Source: estimated`。按请求 UTF-8 字节数除以 4，每幅图另计 1000，不用于计费 |
-| `GET /logs` | 最近 100 条 API 请求的模型、耗时、状态和用量，不含消息正文 |
+| `GET /logs` | 最近 100 条 API 请求的上游接口、模型、耗时、状态和用量，不含消息正文 |
 | `GET /health` | 本地存活检查，不会调用 OpenAI |
 
 **转换范围**
 
 - 支持自定义函数工具、`tool_choice`、并行调用、`tool_use`、`tool_result` 和 `is_error`。网关只转换协议，工具由客户端执行。结果缺失或 ID 不匹配时返回 400。OpenAI 的 tool 消息只接受文本，因此工具结果中的图片会跟随所有工具结果，放入标有调用 ID 的 user 消息。
 - 图片支持 base64 和 HTTP(S) URL，需选择支持视觉的模型。网关直接转换为 `image_url`。Anthropic 托管工具、文档块、缓存控制和扩展思考没有等价映射。未支持的工具及内容块会报错，缓存和思考设置不会透传。
-- 官方 OpenAI 和服务器版默认将 `max_tokens` 映射为 `max_completion_tokens`，其中可能包含推理 Token。桌面自定义服务对以 `gpt-`、`o1`、`o3`、`o4` 开头的模型沿用该字段，其他模型用 `max_tokens`。对 GPT-5 和 o 系列推理模型，系统指令进入 developer 角色，省略采样参数并拒绝自定义停止序列。其他模型最多转发四个停止序列。OpenAI 通常不返回命中的序列，`stop` 按 `end_turn` 处理。
+- Responses 使用 `max_output_tokens`，将小于 16 的请求预算提升至 16。自定义停止序列会被拒绝。函数调用以 `call_id` 对应 `function_call_output`。文本增量会实时转发，工具参数等到上游完成后再统一校验和发出。流中断、拒绝或达到输出上限时，丢弃未完成的工具调用。用量取自终止事件。只转换客户端可见的内容，不转发推理摘要。
+- 桌面工具搜索结果中的 `tool_reference` 会转换为工具名。OpenAI 官方 GPT-5/6 的非流式、无工具、单 token 连接检查在 Chat Completions 路径上也会使用 16 个输出 token 的预算。检查会实际访问上游并可能计费。
+- Chat Completions 路径默认将 `max_tokens` 映射为 `max_completion_tokens`，其中可能包含推理 Token。桌面自定义服务对以 `gpt-`、`o1`、`o3`、`o4` 开头的模型沿用该字段，其他模型用 `max_tokens`。对 GPT-5、GPT-6 和 o 系列推理模型，系统指令进入 developer 角色，省略采样参数并拒绝自定义停止序列。其他模型最多转发四个停止序列。OpenAI 通常不返回命中的序列，`stop` 按 `end_turn` 处理。
 - `length`、`tool_calls`、`content_filter` 分别映射为 `max_tokens`、`tool_use`、`refusal`。收到 `max_tokens` 时不应执行截断的工具调用。流式工具按索引独立拼接，先输出一个工具块，其余并行工具块按顺序结束。
-- 流式请求通过 `stream_options.include_usage` 获取最终用量，在 `message_delta` 更新累计值。缺失时日志标注 `unavailable`，回复中数字占位为 0。网关不会向回复注入 Token 告警。上游认证和连接错误返回脱敏的 502，限流返回 429，已经开始的流通过 SSE `error` 报错。
+- Chat Completions 流式请求通过 `stream_options.include_usage` 获取最终用量，在 `message_delta` 更新累计值。缺失时日志标注 `unavailable`，回复中数字占位为 0。网关不会向回复注入 Token 告警。上游认证和连接错误返回脱敏的 502，限流返回 429，已经开始的流通过 SSE `error` 报错。
 
 ### 构建桌面包
 

@@ -72,6 +72,7 @@ def gateway(tmp_path, monkeypatch):
 
         app = web.Application(client_max_size=32 * 1024 * 1024)
         app.router.add_post("/v1/chat/completions", upstream)
+        app.router.add_post("/v1/responses", upstream)
         async with TestServer(app) as mock:
             config_path = tmp_path / "config.yaml"
             config_path.write_text(
@@ -728,3 +729,347 @@ async def test_invalid_or_redirected_upstream_never_forwards_headers(gateway):
         reply = await client.post(MESSAGES, json=request_body())
         assert reply.status == 502
         assert len(calls) == 1
+
+
+def response_data(*output, status="completed", reason=None):
+    return {
+        "object": "response",
+        "status": status,
+        "output": list(output),
+        "incomplete_details": {"reason": reason} if reason else None,
+        "usage": {"input_tokens": 17, "output_tokens": 4, "total_tokens": 21},
+    }
+
+
+def response_text(text):
+    return {
+        "type": "message",
+        "role": "assistant",
+        "content": [{"type": "output_text", "text": text}],
+    }
+
+
+def response_tool(num="1", args='{"x":1}'):
+    return {
+        "type": "function_call",
+        "id": "fc_" + num,
+        "call_id": "call_" + num,
+        "name": "lookup",
+        "arguments": args,
+        "status": "completed",
+    }
+
+
+def test_astra_official_auto_route_and_override():
+    from agent_bridge.gateway_config import gateway_from_mapping
+
+    creds = {"AGENT_BRIDGE_GATEWAY_KEY": "test-local", "OPENAI_API_KEY": "test-upstream"}
+    cfg = gateway_from_mapping({}, credentials=creds)
+    assert cfg.api_for("gpt-6.3-astra") == "openai_responses"
+    assert cfg.api_for("gpt-6.3-astra-2026-12-11") == "openai_responses"
+    assert cfg.api_for("gpt-5.4") == "openai_chat"
+    assert cfg.api_for("gpt-60-other") == "openai_chat"
+    for opts in ({"base_url": "https://mock.example/v1"}, {"provider_api": "openai_chat"}):
+        cfg = gateway_from_mapping(
+            {"gateway": {"provider": "a"}, "providers": {"a": opts}}, credentials=creds
+        )
+        assert cfg.api_for("gpt-6.3-astra") == "openai_chat"
+    with pytest.raises(ValueError):
+        gateway_from_mapping(
+            {"gateway": {"provider": "a"}, "providers": {"a": {"provider_api": "other"}}},
+            credentials=creds,
+        )
+
+
+async def test_responses_tools_and_history(gateway):
+    async def model(request, payload):
+        assert request.path == "/v1/responses"
+        if len(calls) == 1:
+            return web.json_response(
+                response_data(
+                    {"type": "reasoning", "summary": []},
+                    response_text("checking"),
+                    response_tool(),
+                    response_tool("2", '{"x":2}'),
+                )
+            )
+        return web.json_response(response_data(response_text("done")))
+
+    schema = {"type": "object", "properties": {"x": {"type": "integer"}}}
+    body = request_body(
+        system="be brief",
+        tools=[{"name": "lookup", "description": "find", "input_schema": schema}],
+        tool_choice={"type": "tool", "name": "lookup", "disable_parallel_tool_use": True},
+        temperature=0,
+        top_p=0.6,
+        metadata={"user_id": "never forward"},
+    )
+    async with gateway(model, provider_api="openai_responses", model="gpt-6.3-astra") as (
+        client,
+        calls,
+    ):
+        first = await client.post(MESSAGES, json=body)
+        assert first.status == 200
+        msg = await first.json()
+        assert msg["stop_reason"] == "tool_use" and msg["model"] == MODEL
+        assert [b.get("id") for b in msg["content"]] == [None, "call_1", "call_2"]
+        assert msg["content"][-1]["input"] == {"x": 2}
+        assert msg["usage"] == {"input_tokens": 17, "output_tokens": 4}
+        p = calls[0]
+        assert p["model"] == "gpt-6.3-astra" and p["store"] is False
+        assert p["input"][0] == {"role": "developer", "content": "be brief"}
+        assert p["max_output_tokens"] == 123
+        assert (
+            not {
+                "stream_options",
+                "messages",
+                "temperature",
+                "top_p",
+                "metadata",
+                "max_completion_tokens",
+                "previous_response_id",
+            }
+            & p.keys()
+        )
+        assert p["tools"] == [
+            {
+                "type": "function",
+                "name": "lookup",
+                "parameters": schema,
+                "description": "find",
+                "strict": False,
+            }
+        ]
+        assert (
+            p["tool_choice"] == {"type": "function", "name": "lookup"}
+            and not p["parallel_tool_calls"]
+        )
+        body["messages"] += [
+            {"role": "assistant", "content": msg["content"]},
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "call_1",
+                        "content": [{"type": "tool_reference", "tool_name": "Read"}],
+                    },
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "call_2",
+                        "content": "missing",
+                        "is_error": True,
+                    },
+                ],
+            },
+        ]
+        reply = await client.post(MESSAGES, json=body)
+        assert reply.status == 200
+        assert (await reply.json())["content"][0]["text"] == "done"
+        history = calls[-1]["input"]
+        assert [i.get("type") for i in history[-4:]] == ["function_call"] * 2 + [
+            "function_call_output"
+        ] * 2
+        assert [i["call_id"] for i in history[-4:]] == ["call_1", "call_2"] * 2
+        assert "Read" in history[-2]["output"] and "missing" in history[-1]["output"]
+        assert json.loads(history[-4]["arguments"]) == {"x": 1}
+        log = (await (await client.get("/logs")).json())["data"][-1]
+        assert (
+            log["provider_protocol"] == "openai_responses"
+            and log["token_usage"]["total_tokens"] == 21
+        )
+        assert "never forward" not in str(calls) + str(log)
+
+
+async def test_responses_image_count_and_probe(gateway):
+    async def model(request, body):
+        return web.json_response(response_data(response_text("ok")))
+
+    body = request_body(
+        max_tokens=1,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {"type": "url", "url": "https://example.org/img.png"},
+                    },
+                    {"type": "text", "text": "hello"},
+                ],
+            }
+        ],
+    )
+    async with gateway(model, provider_api="openai_responses") as (client, calls):
+        tokens = await client.post(MESSAGES + "/count_tokens", json=body)
+        assert 1000 < (await tokens.json())["input_tokens"] < 1200 and not calls
+        assert (await client.post(MESSAGES, json=body)).status == 200
+        assert calls[0]["max_output_tokens"] == 16
+        assert calls[0]["input"][0]["content"] == [
+            {"type": "input_image", "image_url": "https://example.org/img.png"},
+            {"type": "input_text", "text": "hello"},
+        ]
+        assert (
+            await client.post(MESSAGES, json=request_body(stop_sequences=["STOP"]))
+        ).status == 400
+
+
+async def test_responses_stream_order_parallel_tools_and_terminal_without_done(gateway):
+    final = response_data(response_text("你好"), response_tool(), response_tool("2"))
+    upstream = upstream_stream(
+        {"type": "response.created", "response": {"status": "in_progress"}},
+        {"type": "response.reasoning_summary_text.delta", "delta": "not for the client"},
+        {"type": "response.output_text.delta", "delta": "你"},
+        {"type": "response.output_text.delta", "delta": "好"},
+        {"type": "response.output_item.added", "output_index": 1, "item": response_tool(args="")},
+        {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": '{"x":'},
+        {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": "1}"},
+        {"type": "response.output_item.done", "output_index": 1, "item": response_tool()},
+        {"type": "response.completed", "response": final},
+        done=False,
+    )
+    async with gateway(upstream, provider_api="openai_responses") as (client, calls):
+        result = await events(await client.post(MESSAGES, json=request_body(stream=True)))
+        assert calls[0]["stream"] and "stream_options" not in calls[0]
+        assert [e["index"] for e in result if e["type"] == "content_block_start"] == [0, 1, 2]
+        assert [e["index"] for e in result if e["type"] == "content_block_stop"] == [0, 1, 2]
+        assert [
+            e["delta"]["text"] for e in result if e.get("delta", {}).get("type") == "text_delta"
+        ] == ["你", "好"]
+        assert "not for the client" not in str(result)
+        assert result[-2]["delta"]["stop_reason"] == "tool_use"
+        assert result[-2]["usage"]["output_tokens"] == 4
+        assert result[-1]["type"] == "message_stop"
+
+
+@pytest.mark.parametrize("terminal", ["interrupted", "failed", "malformed", "length", "refusal"])
+async def test_responses_never_emit_unsafe_partial_tools(gateway, terminal):
+    frames = [{"type": "response.function_call_arguments.delta", "delta": "{"}]
+    if terminal == "failed":
+        frames.append(
+            {"type": "response.failed", "response": {"error": {"message": "private error"}}}
+        )
+    if terminal == "malformed":
+        frames.append(
+            {"type": "response.completed", "response": response_data(response_tool(args="{"))}
+        )
+    if terminal in ("length", "refusal"):
+        reason = "max_output_tokens" if terminal == "length" else "content_filter"
+        frames.append(
+            {
+                "type": "response.incomplete",
+                "response": response_data(
+                    response_tool(args="{"), status="incomplete", reason=reason
+                ),
+            }
+        )
+    async with gateway(upstream_stream(*frames, done=False), provider_api="openai_responses") as (
+        client,
+        _,
+    ):
+        result = await events(await client.post(MESSAGES, json=request_body(stream=True)))
+        assert "private error" not in str(result) and "tool_use" not in str(result)
+        if terminal in ("length", "refusal"):
+            assert result[-2]["delta"]["stop_reason"] == (
+                "max_tokens" if terminal == "length" else "refusal"
+            )
+        else:
+            assert result[-1]["type"] == "error" and "message_stop" not in str(result)
+
+
+async def test_responses_stream_emits_text_before_completion(gateway):
+    release = asyncio.Event()
+
+    async def model(request, payload):
+        reply = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await reply.prepare(request)
+        await reply.write(frame({"type": "response.output_text.delta", "delta": "先"}))
+        await asyncio.wait_for(release.wait(), 3)
+        await reply.write(
+            frame({"type": "response.completed", "response": response_data(response_text("先后"))})
+        )
+        return reply
+
+    async with gateway(model, provider_api="openai_responses") as (client, _):
+        try:
+            reply = await asyncio.wait_for(client.post(MESSAGES, json=request_body(stream=True)), 2)
+            for expected in ("message_start", "content_block_start", "content_block_delta"):
+                data = await asyncio.wait_for(reply.content.readuntil(b"\n\n"), 2)
+                assert data.startswith(f"event: {expected}".encode())
+            assert json.loads(data.split(b"data: ")[1])["delta"]["text"] == "先"
+        finally:
+            release.set()
+        rest = await events(reply)
+        assert rest[0]["delta"]["text"] == "后"
+        assert rest[-1]["type"] == "message_stop"
+
+
+@pytest.mark.parametrize("failure", ["malformed", "provider_error", "refusal", "incomplete"])
+async def test_responses_terminal_status_and_redaction(gateway, failure):
+    async def model(request, payload):
+        if failure == "provider_error":
+            return web.json_response({"error": {"message": "private detail"}}, status=400)
+        if failure == "malformed":
+            return web.json_response(response_data(response_tool(args="not valid json")))
+        if failure == "refusal":
+            refusal = {"type": "message", "content": [{"type": "refusal", "refusal": "declined"}]}
+            return web.json_response(response_data(refusal, response_tool()))
+        return web.json_response(
+            response_data(response_tool(args="{"), status="incomplete", reason="max_output_tokens")
+        )
+
+    async with gateway(model, provider_api="openai_responses") as (client, calls):
+        response = await client.post(MESSAGES, json=request_body())
+        result = await response.json()
+        assert "private detail" not in str(result) and len(calls) == 1
+        if failure in ("refusal", "incomplete"):
+            assert response.status == 200
+            assert result["stop_reason"] == ("refusal" if failure == "refusal" else "max_tokens")
+            assert not any(b["type"] == "tool_use" for b in result["content"])
+        else:
+            assert response.status == (400 if failure == "provider_error" else 502)
+
+
+async def test_chat_tool_search_reference_and_probe_budget(gateway, monkeypatch):
+    from agent_bridge.handlers import anthropic
+
+    captured = []
+
+    @asynccontextmanager
+    async def stub(session, config, body):
+        captured.append(body)
+
+        class FakeUpstream:
+            async def json(self, **kwargs):
+                return {"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]}
+
+        yield FakeUpstream()
+
+    monkeypatch.setattr(anthropic, "model_request", stub)
+    async with gateway(base_url="https://api.openai.com/v1", model="gpt-5.4") as (client, _):
+        assert (await client.post(MESSAGES, json=request_body(max_tokens=1))).status == 200
+        assert captured[-1]["max_completion_tokens"] == 16
+        body = request_body()
+        body["messages"] += [
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "call_a", "name": "ToolSearch", "input": {}}
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "call_a",
+                        "content": [{"type": "tool_reference", "tool_name": "Write"}],
+                    }
+                ],
+            },
+        ]
+        assert (await client.post(MESSAGES, json=body)).status == 200
+        assert "Write" in captured[-1]["messages"][-1]["content"]
+        body["messages"][-1]["content"][0]["content"][0]["tool_name"] = "invalid name"
+        assert (await client.post(MESSAGES, json=body)).status == 400
+        assert len(captured) == 2

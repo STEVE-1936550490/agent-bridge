@@ -15,6 +15,7 @@ from .anthropic import (
     tool_input,
     usage_fields,
 )
+from .gateway_responses import response_chunks
 
 
 def event(kind: str, **fields: Any) -> dict[str, Any]:
@@ -158,7 +159,9 @@ class AnthropicStream:
                 result.extend(tool.emit(self.index))
         return result
 
-    async def events(self, lines: AsyncIterable[bytes]) -> AsyncIterator[dict[str, Any]]:
+    async def events(
+        self, lines: AsyncIterable[bytes], *, responses: bool = False
+    ) -> AsyncIterator[dict[str, Any]]:
         yield event(
             "message_start",
             message={
@@ -172,7 +175,8 @@ class AnthropicStream:
                 "usage": usage_fields(self.usage),
             },
         )
-        async for chunk in _chunks(lines):
+        chunks = _chunks(lines)
+        async for chunk in (response_chunks(chunks) if responses else chunks):
             for item in self._accept(chunk):
                 yield item
 

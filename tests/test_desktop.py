@@ -18,6 +18,11 @@ def root(monkeypatch):
     monkeypatch.delenv("AGENT_BRIDGE_GATEWAY_KEY", raising=False)
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.delenv("HTTP_PROXY", raising=False)
+    # Isolate test-only gateway tokens from the user's system pasteboard.
+    clipboard = []
+    monkeypatch.setattr(tk.Misc, "clipboard_clear", lambda self: clipboard.clear())
+    monkeypatch.setattr(tk.Misc, "clipboard_append", lambda self, text: clipboard.append(text))
+    monkeypatch.setattr(tk.Misc, "clipboard_get", lambda self: "".join(clipboard))
     try:
         window = tk.Tk()
     except tk.TclError:
@@ -307,11 +312,6 @@ def test_dropdown_fetches_once_then_uses_cached_options(root, unused_tcp_port, m
     window = desktop.GatewayWindow(root, port=unused_tcp_port, vault=None)
     box = window.model_box
     window.openai_key.set(secrets.token_hex())
-    # Aqua uses a blocking native menu. Exercise our event binding there
-    # without waiting for a real user to pick an item from the OS menu.
-    aqua = root.tk.call("tk", "windowingsystem") == "aqua"
-    if aqua:
-        box.bind("<Down>", lambda _event: "break", add="+")
     root.update()
     box.focus_force()
     root.update()
@@ -321,14 +321,16 @@ def test_dropdown_fetches_once_then_uses_cached_options(root, unused_tcp_port, m
     box.event_generate("<ButtonRelease-1>", x=x, y=y)
     wait(root, lambda: box["values"] == ("gpt-5", "o3"))
     root.update()
-    if not aqua:
-        popup = root.tk.call("ttk::combobox::PopdownWindow", box)
-        assert root.tk.call("winfo", "ismapped", popup)
-        root.tk.call("ttk::combobox::Unpost", box)
+    assert window.model_popup.winfo_ismapped()
+    window.model_popup.rows.event_generate("<Escape>")
+    root.update()
+    assert not window.model_popup.winfo_ismapped()
     box.event_generate("<Down>")
     root.update()
-    if not aqua:
-        root.tk.call("ttk::combobox::Unpost", box)
+    assert window.model_popup.winfo_ismapped()
+    window.model_popup.rows.event_generate("<Escape>")
+    root.update()
+    assert not window.model_popup.winfo_ismapped()
     assert calls == ["https://api.openai.com/v1"]
     window.proxy.set("http://127.0.0.1:1")
     assert not box["values"]
@@ -373,6 +375,7 @@ def test_invalid_custom_url_never_receives_credentials(root, unused_tcp_port, mo
         "https://remote.example/v1?key=bad",
         "https://remote.example/v1/chat/completions",
         "https://remote.example/v1/models/",
+        "https://remote.example/v1/responses",
     ]:
         window.base_url.set(url)
         window.openai_key.set(secrets.token_hex())
@@ -381,3 +384,70 @@ def test_invalid_custom_url_never_receives_credentials(root, unused_tcp_port, mo
         assert window._lookup is None
         window.toggle()
         assert window.service is None
+
+
+def test_desktop_selects_responses_for_official_astra(root, unused_tcp_port):
+    from agent_bridge.desktop import GatewayWindow
+
+    window = GatewayWindow(root, port=unused_tcp_port, vault=None)
+    window.openai_key.set(secrets.token_hex())
+    window.model.set("gpt-6.3-astra")
+    window.toggle()
+    wait(root, lambda: window.running)
+    assert window.service.config.api_for(window.model.get()) == "openai_responses"
+    assert "Responses" in window.status.get()
+    window.toggle()
+    wait(root, lambda: window.service is None)
+
+
+def test_long_model_list_scroll_drag_keyboard_and_cancel(root, unused_tcp_port):
+    from agent_bridge.desktop import GatewayWindow
+
+    window = GatewayWindow(root, port=unused_tcp_port, vault=None)
+    box = window.model_box
+    original = window.model.get()
+    values = [f"model-{i:03d}" for i in range(180)] + ["gpt-6.3-astra"]
+    box.configure(values=values)
+    root.update()
+    box.focus_force()
+    root.update()
+    x, y = box.winfo_width() - 7, box.winfo_height() // 2
+    box.event_generate("<ButtonPress-1>", x=x, y=y)
+    box.event_generate("<ButtonRelease-1>", x=x, y=y)
+    root.update()
+    popup = window.model_popup
+    assert popup.winfo_ismapped()
+    assert popup.winfo_y() >= 0 and popup.winfo_y() + popup.winfo_height() <= root.winfo_height()
+    bar = popup.scrollbar
+    assert bar.winfo_width() >= 12 and bar.winfo_ismapped()
+    x = bar.winfo_width() // 2
+    ys = [i for i in range(bar.winfo_height()) if "thumb" in bar.identify(x, i)]
+    assert len(ys) >= 14, (ys, bar.winfo_height(), bar.get())
+    bar.event_generate("<ButtonPress-1>", x=x, y=ys[len(ys) // 2])
+    bar.event_generate("<B1-Motion>", x=x, y=bar.winfo_height() - 1)
+    bar.event_generate("<ButtonRelease-1>", x=x, y=bar.winfo_height() - 1)
+    root.update()
+    assert bar.get()[1] == 1 and popup.winfo_ismapped()
+    assert window.model.get() == original
+    rows = popup.rows
+    y = rows.bbox(len(values) - 1)[1] + 4
+    rows.event_generate("<ButtonPress-1>", x=8, y=y)
+    rows.event_generate("<ButtonRelease-1>", x=8, y=y)
+    root.update()
+    assert not popup.winfo_ismapped() and window.model.get() == "gpt-6.3-astra"
+    box.event_generate("<Down>")
+    root.update()
+    rows.event_generate("<Up>")
+    rows.event_generate("<Escape>")
+    root.update()
+    assert not popup.winfo_ismapped() and window.model.get() == "gpt-6.3-astra"
+    box.event_generate("<Down>")
+    root.update()
+    rows.event_generate("<Up>")
+    rows.event_generate("<Return>")
+    root.update()
+    assert window.model.get() == values[-2]
+    box.event_generate("<Down>")
+    root.update()
+    window.proxy.set("http://localhost:1")
+    assert not box["values"] and not popup.winfo_ismapped()

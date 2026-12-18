@@ -104,16 +104,20 @@ def provider_error(status: int) -> GatewayError:
 
 
 @asynccontextmanager
-async def chat_completion(
+async def model_request(
     session: aiohttp.ClientSession, config: GatewayConfig, body: dict[str, Any]
 ) -> AsyncIterator[aiohttp.ClientResponse]:
+    responses = config.api_for(body["model"]) == "openai_responses"
+    endpoint = "responses" if responses else "chat/completions"
     try:
         async with session.post(
-            f"{config.base_url}/chat/completions",
+            f"{config.base_url}/{endpoint}",
             headers={"Authorization": f"Bearer {config.upstream_key}"},
             json=body,
             proxy=config.proxy,
             allow_redirects=False,
+            # Responses terminal events can contain the entire generated message.
+            read_bufsize=8 * 1024 * 1024 if responses else 65536,
         ) as response:
             if response.status != 200:
                 raise provider_error(response.status)

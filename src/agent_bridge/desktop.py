@@ -12,7 +12,7 @@ import threading
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import messagebox, ttk
-from typing import Protocol
+from typing import Protocol, cast
 
 from aiohttp import web
 
@@ -24,6 +24,7 @@ from .desktop_ui import (
     PAPER,
     TEAL,
     WHITE,
+    ModelPopup,
     card,
     configure_styles,
     heading,
@@ -56,11 +57,11 @@ def native_vault() -> Vault | None:
         if sys.platform == "darwin":
             from keyring.backends.macOS import Keyring
 
-            return Keyring()
+            return cast(Vault, Keyring())
         if sys.platform == "win32":
             from keyring.backends.Windows import WinVaultKeyring
 
-            return WinVaultKeyring()
+            return cast(Vault, WinVaultKeyring())
     except ImportError:
         pass
     return None
@@ -259,8 +260,10 @@ class GatewayWindow:
             exportselection=False,
         )
         self.model_box.pack(side="left", fill="x", expand=True)
+        self.model_popup = ModelPopup(self.root, self.model_box)
         self.model_box.bind("<ButtonPress-1>", self._first_dropdown)
         self.model_box.bind("<Down>", self._first_dropdown)
+        self.model_box.bind("<Alt-Down>", self._first_dropdown)
         parent.rowconfigure(9, weight=1)
         if self.vault is not None:
             self.save = ttk.Checkbutton(
@@ -343,6 +346,7 @@ class GatewayWindow:
         self._copy(DEFAULT_MODEL_ALIAS, "已复制模型别名，实际模型由 AgentBridge 选择")
 
     def _set_locked(self, locked: bool) -> None:
+        self.model_popup.hide()
         state = "disabled" if locked else "normal"
         for field in (
             self.key_entry,
@@ -383,6 +387,7 @@ class GatewayWindow:
 
     def _invalidate_models(self, *_args: str) -> None:
         self._cancel_lookup()
+        self.model_popup.hide()
         self.model_box.configure(values=())
         self.fetch_button.configure(text="获取模型", state="normal")
         self.model_hint.set(MODEL_HINT)
@@ -399,11 +404,14 @@ class GatewayWindow:
             event.x, event.y
         ):
             return None
-        if not self.service and not self.model_box["values"]:
+        if self.service or self.model_popup.winfo_ismapped():
+            self.model_popup.hide()
+        elif self.model_box["values"]:
+            self.model_popup.show()
+        else:
             self.model_box.focus_set()
             self._discover()
-            return "break"
-        return None
+        return "break"
 
     def _discover(self) -> None:
         if self._lookup is not None or self.service:
@@ -451,11 +459,15 @@ class GatewayWindow:
             return
         self.fetch_button.configure(text="刷新列表")
         self.model_hint.set(f"{len(result)} 个候选模型，可手填 ID")
-        self.status.set("请选择支持 Chat Completions 的模型")
+        self.status.set(
+            "请选择支持 Chat Completions 的模型"
+            if self.custom
+            else "GPT-6 系列自动使用 Responses API"
+        )
         if not self.model.get().strip() and len(result) == 1:
             self.model_box.current(0)
         if self.root.focus_get() == self.model_box and self.root.state() == "normal":
-            self.model_box.event_generate("<Down>")
+            self.model_popup.show()
 
     def _remember_changed(self) -> None:
         if not self.remember.get():
@@ -500,7 +512,7 @@ class GatewayWindow:
         key = self.openai_key.get().strip()
         model = self.model.get().strip()
         proxy = self.proxy.get().strip()
-        if not url or url.endswith(("/models", "/chat/completions")):
+        if not url or url.endswith(("/models", "/chat/completions", "/responses")):
             self.status.set("请填写服务商的 Base URL，去掉末尾的 /models 或 /chat/completions")
             return None
         if not key:
@@ -569,7 +581,9 @@ class GatewayWindow:
                 self.running = True
                 self.badge.configure(text="●   运行中", fg=TEAL)
                 path = "已配置代理" if service.config.proxy else "直连"
-                self.status.set(f"本地网关已启动   ·   {path}   ·   {self.model.get()}")
+                protocol = service.config.api_for(self.model.get().strip())
+                api = "Responses" if protocol == "openai_responses" else "Chat Completions"
+                self.status.set(f"已启动  ·  {path}  ·  {self.model.get()}  ·  {api}")
                 self.action.configure(text="停止网关", state="normal", style="Stop.TButton")
                 self._save()
             elif state == "stopped":
